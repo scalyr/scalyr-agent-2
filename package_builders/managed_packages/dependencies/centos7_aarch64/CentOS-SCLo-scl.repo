@@ -5,7 +5,7 @@
 
 [centos-sclo-sclo]
 name=CentOS-7 - SCLo sclo
-baseurl=https://mirror.chpc.utah.edu/pub/centos-altarch/7/sclo/$basearch/sclo/
+baseurl=http://vault.centos.org/altarch/7/sclo/$basearch/sclo/
 #mirrorlist=http://mirrorlist.centos.org?arch=$basearch&release=7&repo=sclo-sclo
 gpgcheck=1
 enabled=1
@@ -13,7 +13,7 @@ gpgkey=file:///etc/pki/rpm-gpg/RPM-GPG-KEY-CentOS-SIG-SCLo
 
 [centos-sclo-sclo-testing]
 name=CentOS-7 - SCLo sclo Testing
-baseurl=https://mirror.chpc.utah.edu/pub/centos-altarch/7/sclo/$basearch/sclo/
+baseurl=http://vault.centos.org/altarch/7/sclo/$basearch/sclo/
 gpgcheck=0
 enabled=0
 gpgkey=file:///etc/pki/rpm-gpg/RPM-GPG-KEY-CentOS-SIG-SCLo
