@@ -1,6 +1,16 @@
 Scalyr Agent 2 Changes By Release
 =================================
 
+## 2.2.23 "Ulysses" - Dec 4, 2026
+<!---
+Packaged by Tristan McCarty <tristan.mccarty@sentinelone.com> on Dec 4, 2026 16:00 -0800
+--->
+
+Changes:
+* Updated certs
+* Updated centos7_aarch64 repo urls
+* Added the `use_api_addevents` config option. When enabled, the agent sends the API key in an `Authorization` header and uses an alternate API route.
+
 ## 2.2.22 "Victor" - Jul 1, 2026
 <!---
 Packaged by Tristan McCarty <tristan.mccarty@sentinelone.com> on Jul 1, 2026 16:00 -0800
