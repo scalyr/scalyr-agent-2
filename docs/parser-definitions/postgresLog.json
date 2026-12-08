@@ -1,0 +1,16 @@
+// The "lineGroupers" of the "postgresLog" built-in parser, as published at https://app.scalyr.com/help/built-in-parsers.
+// Only "lineGroupers" is read by the agent.
+{
+  lineGroupers: [
+    {
+      // group between timestamps - grabs sql queries
+      start: "^[\\d-]+\\s+[\\d:]+\\s+UTC",
+      haltBefore: "^[\\d-]+\\s+[\\d:]+\\s+UTC"
+    },
+    {
+      // groups line used to display stats
+      start: "^[^\\s]",
+      continueThrough: "^[\\s]+!"
+    }
+  ]
+}

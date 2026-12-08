@@ -242,6 +242,11 @@ class WindowsBinaryBuilder(Builder):
         # readable by others.
         os.chmod("Scalyr/config/agent.d", int("741", 8))
 
+        # Copy any parser definitions.  Each file also needs a component in scalyr_agent.wxs.
+        shutil.copytree(
+            make_path(agent_source_root, "config/parsers.d"), "Scalyr/config/parsers.d"
+        )
+
         # Copy the config file.
         agent_json_path = make_path(agent_source_root, "config/agent.json")
         cat_files(

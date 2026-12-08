@@ -38,7 +38,13 @@ class LineMatcher:
     """
 
     @staticmethod
-    def create_line_matchers(log_config, max_line_length, line_completion_wait_time):
+    def create_line_matchers(
+        log_config,
+        max_line_length,
+        line_completion_wait_time,
+        enhanced_grouping=False,
+        message_extractor=None,
+    ):
         """Creates line matchers based on the config passed in
         see: https://www.scalyr.com/help/parsing-logs#multiline for more info
 
@@ -48,6 +54,9 @@ class LineMatcher:
         @param max_line_length: The maximum amount to read before returning a new line
         @param line_completion_wait_time: The maximum amount of time to wait
             if only a partial line is ready
+        @param enhanced_grouping: Flag to use client-side grouping rules and honor the `maxLines` and `maxChars` caps
+        @param message_extractor: Optional function from a raw record to the message (bytes, or None) that the
+            patterns are matched against
         @return - a line matcher object based on the config
         """
 
@@ -57,53 +66,52 @@ class LineMatcher:
         if not line_groupers:
             return LineMatcher(max_line_length, line_completion_wait_time)
 
+        grouper_classes = _GROUPER_CLASSES
+        if enhanced_grouping:
+            # imported here because the enhanced module imports the rule classes defined below
+            from scalyr_agent.enhanced_line_grouper import ENHANCED_GROUPER_CLASSES
+
+            grouper_classes = ENHANCED_GROUPER_CLASSES
+
         # build a line matcher collection
         result = LineMatcherCollection(max_line_length, line_completion_wait_time)
         for grouper in line_groupers:
-            if "start" in grouper:
-                if "continueThrough" in grouper:
-                    matcher = ContinueThrough(
-                        grouper["start"],
-                        grouper["continueThrough"],
-                        max_line_length,
-                        line_completion_wait_time,
-                    )
-                    result.add_matcher(matcher)
-                elif "continuePast" in grouper:
-                    matcher = ContinuePast(
-                        grouper["start"],
-                        grouper["continuePast"],
-                        max_line_length,
-                        line_completion_wait_time,
-                    )
-                    result.add_matcher(matcher)
-                elif "haltBefore" in grouper:
-                    matcher = HaltBefore(
-                        grouper["start"],
-                        grouper["haltBefore"],
-                        max_line_length,
-                        line_completion_wait_time,
-                    )
-                    result.add_matcher(matcher)
-                elif "haltWith" in grouper:
-                    matcher = HaltWith(
-                        grouper["start"],
-                        grouper["haltWith"],
-                        max_line_length,
-                        line_completion_wait_time,
-                    )
-                    result.add_matcher(matcher)
-                else:
-                    raise Exception(
-                        "Error, no continuation pattern found for line grouper: %s"
-                        % str(grouper)
-                    )
-            else:
+            if "start" not in grouper:
                 raise Exception(
-                    "Error, no start pattern found for line grouper: %s"
-                    % str(grouper)
+                    "Error, no start pattern found for line grouper: %s" % str(grouper)
                 )
+            grouper_type, grouper_class = LineMatcher._grouper_for(
+                grouper, grouper_classes
+            )
+            kwargs = {}
+            if enhanced_grouping:
+                kwargs = {
+                    "message_extractor": message_extractor,
+                    "max_lines": grouper.get_int("maxLines", none_if_missing=True),
+                    "max_chars": grouper.get_int("maxChars", none_if_missing=True),
+                }
+            result.add_matcher(
+                grouper_class(
+                    grouper["start"],
+                    grouper[grouper_type],
+                    max_line_length,
+                    line_completion_wait_time,
+                    **kwargs
+                )
+            )
         return result
+
+    @staticmethod
+    def _grouper_for(grouper, grouper_classes):
+        """Returns the first (type, class) in `grouper_classes` whose type is in the grouper config.  The order is
+        the precedence.
+        """
+        for grouper_type, grouper_class in grouper_classes:
+            if grouper_type in grouper:
+                return grouper_type, grouper_class
+        raise Exception(
+            "Error, no continuation pattern found for line grouper: %s" % str(grouper)
+        )
 
     def __init__(self, max_line_length=5 * 1024, line_completion_wait_time=5 * 60):
         self.max_line_length = max_line_length
@@ -385,20 +393,8 @@ class ContinuePast(LineGrouper):
     that the following line is part of the same message.
     """
 
-    def __init__(
-        self,
-        start_pattern,
-        continuation_pattern,
-        max_line_length=5 * 1024,
-        line_completion_wait_time=5 * 60,
-    ):
-        LineGrouper.__init__(
-            self,
-            start_pattern,
-            continuation_pattern,
-            max_line_length,
-            line_completion_wait_time,
-        )
+    def __init__(self, *args, **kwargs):
+        super(ContinuePast, self).__init__(*args, **kwargs)
         self.__last_line = False
         self.__grouping = False
 
@@ -440,20 +436,8 @@ class HaltBefore(LineGrouper):
     This is useful where a log line contains a marker indicating that it begins a new message.
     """
 
-    def __init__(
-        self,
-        start_pattern,
-        continuation_pattern,
-        max_line_length=5 * 1024,
-        line_completion_wait_time=5 * 60,
-    ):
-        LineGrouper.__init__(
-            self,
-            start_pattern,
-            continuation_pattern,
-            max_line_length,
-            line_completion_wait_time,
-        )
+    def __init__(self, *args, **kwargs):
+        super(HaltBefore, self).__init__(*args, **kwargs)
         self.__match_single = False
 
     def _start_line(self, line):
@@ -474,20 +458,8 @@ class HaltWith(LineGrouper):
     are included in the line. This is useful where a log line ends with a termination marker, such as a semicolon.
     """
 
-    def __init__(
-        self,
-        start_pattern,
-        continuation_pattern,
-        max_line_length=5 * 1024,
-        line_completion_wait_time=5 * 60,
-    ):
-        LineGrouper.__init__(
-            self,
-            start_pattern,
-            continuation_pattern,
-            max_line_length,
-            line_completion_wait_time,
-        )
+    def __init__(self, *args, **kwargs):
+        super(HaltWith, self).__init__(*args, **kwargs)
         self.__last_line = False
         self.__grouping = False
 
@@ -512,3 +484,14 @@ class HaltWith(LineGrouper):
             self.__last_line = True
             cont = True
         return cont
+
+
+# grouper types in order of precedence, and the optional per-grouper caps
+_GROUPER_CLASSES = (
+    ("continueThrough", ContinueThrough),
+    ("continuePast", ContinuePast),
+    ("haltBefore", HaltBefore),
+    ("haltWith", HaltWith),
+)
+LINE_GROUPER_TYPES = tuple(name for name, _ in _GROUPER_CLASSES)
+LINE_GROUPER_CAPS = ("maxLines", "maxChars")
