@@ -3,7 +3,7 @@ Scalyr Agent 2 Changes By Release
 
 ## 2.2.24 "TBD" - TBD
 <!---
-Packaged by TBD on TBD
+Packaged by TBD <TBD@sentinelone.com> on Dec 9, 2026 16:00 -0800
 --->
 
 Changes:
