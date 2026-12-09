@@ -51,13 +51,14 @@ jobs:
   build_packages:
     name: Build package ${{ matrix.variant.builder_name }}-${{ matrix.variant.package_type }}
     runs-on: ${{ matrix.variant.runner }}
+    timeout-minutes: 60
     strategy:
       matrix:
         variant:
           - { "builder_name": "aio-x86_64",  "package_type": "deb", runner: "ubuntu-24.04" }
           - { "builder_name": "aio-x86_64",  "package_type": "rpm", runner: "ubuntu-24.04" }
-          - { "builder_name": "aio-aarch64", "package_type": "deb", runner: "aws-aarch64" }
-          - { "builder_name": "aio-aarch64", "package_type": "rpm", runner: "aws-aarch64" }
+          - { "builder_name": "aio-aarch64", "package_type": "deb", runner: "ubuntu-24.04-arm" }
+          - { "builder_name": "aio-aarch64", "package_type": "rpm", runner: "ubuntu-24.04-arm" }
           - { "builder_name": "non-aio",     "package_type": "deb", runner: "ubuntu-24.04" }
           - { "builder_name": "non-aio",     "package_type": "rpm", runner: "ubuntu-24.04" }
     steps:
