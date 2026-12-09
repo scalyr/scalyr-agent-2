@@ -90,7 +90,10 @@ class RemotePackageTestDependenciesBuilder(RemoteTestDependenciesBuilder):
             architecture=dependencies_arch,
         )
 
-        stable_version_package_version = get_packages_stable_version()
+        # AIO tests do not need a stable package to upgrade from.
+        stable_version_package_version = (
+            None if is_aio else get_packages_stable_version()
+        )
         packages_root = create_packages_repo_root(
             packages_source_type=self.packages_source_type,
             packages_source=self.packages_source,

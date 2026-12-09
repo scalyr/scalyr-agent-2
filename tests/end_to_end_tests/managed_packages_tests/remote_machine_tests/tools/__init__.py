@@ -16,7 +16,7 @@
 import pathlib as pl
 import shutil
 import tarfile
-from typing import Union, Type
+from typing import Optional, Union, Type
 
 import requests
 
@@ -67,7 +67,7 @@ def download_stable_packages(
 
     if package_type == "deb":
         file_name = f"scalyr-agent-2_{packages_version}_all.deb"
-        package_url = f"{_STABLE_REPO_URL}/apt/pool/main/s/scalyr-agent-2/{file_name}"
+        package_url = f"{_STABLE_REPO_URL}/apt/pool/main/{file_name}"
     elif package_type == "rpm":
         file_name = f"scalyr-agent-2-{packages_version}-1.noarch.rpm"
         package_url = f"{_STABLE_REPO_URL}/yum/binaries/noarch/{file_name}"
@@ -96,7 +96,7 @@ def create_packages_repo_root(
         Type[LinuxAIOPackagesBuilder], Type[LinuxNonAIOPackageBuilder]
     ],
     package_type: str,
-    stable_packages_version: str,
+    stable_packages_version: Optional[str],
     output_dir: pl.Path,
 ):
 
@@ -125,11 +125,13 @@ def create_packages_repo_root(
         all_packages_dir.mkdir(parents=True)
         shutil.copytree(packages_dir, all_packages_dir, dirs_exist_ok=True)
 
-        download_stable_packages(
-            package_type=package_type,
-            packages_version=stable_packages_version,
-            output_dir=all_packages_dir,
-        )
+        # AIO builds do not need to download a version to upgrade from
+        if stable_packages_version is not None:
+            download_stable_packages(
+                package_type=package_type,
+                packages_version=stable_packages_version,
+                output_dir=all_packages_dir,
+            )
 
         # Build mock repo from packages.
         if package_type == "deb":
