@@ -2686,7 +2686,8 @@ class TestParserDefinitionResolution(TestConfigurationBase):
         return config
 
     def _app_log(self, config):
-        return [c for c in config.log_configs if c["path"] == "/var/log/app.log"][0]
+        app_log_path = self.convert_path("/var/log/app.log")
+        return [c for c in config.log_configs if c["path"] == app_log_path][0]
 
     def test_definition_supplies_line_groupers_for_static_and_parsed_logs(self):
         self._write_definition("myApp")

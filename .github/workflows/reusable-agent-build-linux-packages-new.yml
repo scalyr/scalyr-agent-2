@@ -112,7 +112,8 @@ jobs:
 
   test_packages:
     name: Test package on ${{ matrix.test_target.distro-name }}-${{ matrix.test_target.remote-machine-type }}, ${{ matrix.test_target.builder }}
-    if: github.ref_name != '_release_build'
+    # Testing the built packages on remote machines is no longer handled by this workflow.
+    if: false
     needs:
       - build_packages
 

@@ -942,14 +942,13 @@ class LogFileIterator:
                         next_line = next_attrs.pop(self.__json_log_key, None)
                         if next_line is None:
                             log.warning(
-                                "Key '%s' doesn't exist in json object for log %s. Appending full line. Please check the log's 'json_message_field' configuration"
+                                "Key '%s' doesn't exist in json object for log %s. Not appending the line. Please check the log's 'json_message_field' configuration"
                                 % (self.__json_log_key, self.__path),
                                 limit_once_per_x_secs=300,
                                 limit_key=(
                                     "json-message-field-missing-%s" % self.__path
                                 ),
                             )
-                            result.line += next_line.encode("utf-8")
                             # We break out of the merging loop here since the final result will be incorrect at this point anyway
                             break
                         result.line += next_line.encode("utf-8")
