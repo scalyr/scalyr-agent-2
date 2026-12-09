@@ -92,6 +92,9 @@ class SingleLineMatcherTestCase(unittest.TestCase):
 
 
 class ContinueThroughTestCase(unittest.TestCase):
+    # matcher_class defaults to the legacy matcher, but is changed for the enhanced grouper tests
+    matcher_class = ContinueThrough
+
     def setUp(self):
         self.start_pattern = "^[^\\s]"
         self.continuation_pattern = "^[\\s]+at"
@@ -101,7 +104,7 @@ class ContinueThroughTestCase(unittest.TestCase):
         expected_next = b"next line\n"
         line = make_string(expected + expected_next)
 
-        matcher = ContinueThrough(self.start_pattern, self.continuation_pattern)
+        matcher = self.matcher_class(self.start_pattern, self.continuation_pattern)
         current_time = time.time()
         actual = matcher.readline(line, current_time)
         self.assertEqual(expected, actual)
@@ -117,7 +120,7 @@ class ContinueThroughTestCase(unittest.TestCase):
         expected_next = b"haha Not a java.lang.Exception\n"
 
         line = make_string(expected + expected_next)
-        matcher = ContinueThrough(self.start_pattern, self.continuation_pattern)
+        matcher = self.matcher_class(self.start_pattern, self.continuation_pattern)
         current_time = time.time()
 
         actual = matcher.readline(line, current_time)
@@ -132,7 +135,7 @@ class ContinueThroughTestCase(unittest.TestCase):
         expected_last = b"Another line\n"
 
         line = make_string(expected)
-        matcher = ContinueThrough(self.start_pattern, self.continuation_pattern)
+        matcher = self.matcher_class(self.start_pattern, self.continuation_pattern)
         current_time = time.time()
 
         actual = matcher.readline(line, current_time)
@@ -151,7 +154,7 @@ class ContinueThroughTestCase(unittest.TestCase):
         expected_last = b"Another line\n"
 
         line = make_string(expected)
-        matcher = ContinueThrough(self.start_pattern, self.continuation_pattern)
+        matcher = self.matcher_class(self.start_pattern, self.continuation_pattern)
         current_time = time.time()
 
         actual = matcher.readline(line, current_time)
@@ -169,7 +172,7 @@ class ContinueThroughTestCase(unittest.TestCase):
         line1 = b"   starts with a space\n"
         line2 = b"   also starts with a space\n"
         line = make_string(line1 + line2)
-        matcher = ContinueThrough(self.start_pattern, self.continuation_pattern)
+        matcher = self.matcher_class(self.start_pattern, self.continuation_pattern)
         current_time = time.time()
 
         actual = matcher.readline(line, current_time)
@@ -184,7 +187,7 @@ class ContinueThroughTestCase(unittest.TestCase):
         expected = b"java.lang.Exception\n"
         line = make_string(expected)
 
-        matcher = ContinueThrough(
+        matcher = self.matcher_class(
             self.start_pattern, self.continuation_pattern, line_completion_wait_time=5
         )
         current_time = time.time()
@@ -206,7 +209,7 @@ class ContinueThroughTestCase(unittest.TestCase):
         expected = b"java.lang.Exception\n    at com.foo.bar(bar.java:123)\n"
         line = make_string(expected)
 
-        matcher = ContinueThrough(
+        matcher = self.matcher_class(
             self.start_pattern, self.continuation_pattern, line_completion_wait_time=5
         )
         current_time = time.time()
@@ -228,7 +231,7 @@ class ContinueThroughTestCase(unittest.TestCase):
         expected = b"java.lang."
         line = make_string(expected + b"Exception\n")
 
-        matcher = ContinueThrough(
+        matcher = self.matcher_class(
             self.start_pattern, self.continuation_pattern, max_line_length=10
         )
         current_time = time.time()
@@ -244,7 +247,7 @@ class ContinueThroughTestCase(unittest.TestCase):
         remainder = b".foo.baz(baz.java:123)\n"
         line = make_string(expected + remainder)
 
-        matcher = ContinueThrough(
+        matcher = self.matcher_class(
             self.start_pattern, self.continuation_pattern, max_line_length=30
         )
         current_time = time.time()
@@ -257,6 +260,9 @@ class ContinueThroughTestCase(unittest.TestCase):
 
 
 class ContinuePastTestCase(unittest.TestCase):
+    # matcher_class defaults to the legacy matcher, but is changed for the enhanced grouper tests
+    matcher_class = ContinuePast
+
     def setUp(self):
         self.start_pattern = r"\\$"
         self.continuation_pattern = r"\\$"
@@ -266,7 +272,7 @@ class ContinuePastTestCase(unittest.TestCase):
         expected_next = b"next line\n"
         line = make_string(expected + expected_next)
 
-        matcher = ContinuePast(self.start_pattern, self.continuation_pattern)
+        matcher = self.matcher_class(self.start_pattern, self.continuation_pattern)
         current_time = time.time()
         actual = matcher.readline(line, current_time)
         self.assertEqual(expected, actual)
@@ -282,7 +288,7 @@ class ContinuePastTestCase(unittest.TestCase):
         expected_next = b"single line string\n"
 
         line = make_string(expected + expected_next)
-        matcher = ContinuePast(self.start_pattern, self.continuation_pattern)
+        matcher = self.matcher_class(self.start_pattern, self.continuation_pattern)
         current_time = time.time()
 
         actual = matcher.readline(line, current_time)
@@ -300,7 +306,7 @@ class ContinuePastTestCase(unittest.TestCase):
         expected_last = b"Another line\n"
 
         line = make_string(expected)
-        matcher = ContinuePast(self.start_pattern, self.continuation_pattern)
+        matcher = self.matcher_class(self.start_pattern, self.continuation_pattern)
         current_time = time.time()
 
         actual = matcher.readline(line, current_time)
@@ -319,7 +325,7 @@ class ContinuePastTestCase(unittest.TestCase):
         expected_last = b"Another line\n"
 
         line = make_string(expected)
-        matcher = ContinuePast(self.start_pattern, self.continuation_pattern)
+        matcher = self.matcher_class(self.start_pattern, self.continuation_pattern)
         current_time = time.time()
 
         actual = matcher.readline(line, current_time)
@@ -337,7 +343,7 @@ class ContinuePastTestCase(unittest.TestCase):
         line1 = b"single line\n"
         line2 = b"another single  line\n"
         line = make_string(line1 + line2)
-        matcher = ContinuePast(self.start_pattern, self.continuation_pattern)
+        matcher = self.matcher_class(self.start_pattern, self.continuation_pattern)
         current_time = time.time()
 
         actual = matcher.readline(line, current_time)
@@ -352,7 +358,7 @@ class ContinuePastTestCase(unittest.TestCase):
         expected = b"start of a multiline\\\n"
         line = make_string(expected)
 
-        matcher = ContinuePast(
+        matcher = self.matcher_class(
             self.start_pattern, self.continuation_pattern, line_completion_wait_time=5
         )
         current_time = time.time()
@@ -369,7 +375,7 @@ class ContinuePastTestCase(unittest.TestCase):
         expected = b"start of a multiline\\\ncontinuation of a multiline\\\n"
         line = make_string(expected)
 
-        matcher = ContinuePast(
+        matcher = self.matcher_class(
             self.start_pattern, self.continuation_pattern, line_completion_wait_time=5
         )
         current_time = time.time()
@@ -386,7 +392,7 @@ class ContinuePastTestCase(unittest.TestCase):
         expected = b"start of a"
         line = make_string(expected + b" multiline\\\n")
 
-        matcher = ContinuePast(
+        matcher = self.matcher_class(
             self.start_pattern, self.continuation_pattern, max_line_length=10
         )
         current_time = time.time()
@@ -402,7 +408,7 @@ class ContinuePastTestCase(unittest.TestCase):
         remainder = b"will be cut\n"
         line = make_string(expected + remainder)
 
-        matcher = ContinuePast(
+        matcher = self.matcher_class(
             self.start_pattern, self.continuation_pattern, max_line_length=44
         )
         current_time = time.time()
@@ -415,6 +421,9 @@ class ContinuePastTestCase(unittest.TestCase):
 
 
 class HaltBeforeTestCase(unittest.TestCase):
+    # matcher_class defaults to the legacy matcher, but is changed for the enhanced grouper tests
+    matcher_class = HaltBefore
+
     def setUp(self):
         self.start_pattern = r"^--begin"
         self.continuation_pattern = r"^--begin"
@@ -424,7 +433,7 @@ class HaltBeforeTestCase(unittest.TestCase):
         expected_next = b"--begin\n"
         line = make_string(expected + expected_next)
 
-        matcher = HaltBefore(self.start_pattern, self.continuation_pattern)
+        matcher = self.matcher_class(self.start_pattern, self.continuation_pattern)
         current_time = time.time()
         actual = matcher.readline(line, current_time)
         self.assertEqual(expected, actual)
@@ -440,7 +449,7 @@ class HaltBeforeTestCase(unittest.TestCase):
         expected_next = b"--begin\n"
 
         line = make_string(expected + expected_next)
-        matcher = HaltBefore(self.start_pattern, self.continuation_pattern)
+        matcher = self.matcher_class(self.start_pattern, self.continuation_pattern)
         current_time = time.time()
 
         actual = matcher.readline(line, current_time)
@@ -455,7 +464,7 @@ class HaltBeforeTestCase(unittest.TestCase):
         expected_last = b"--begin\n"
 
         line = make_string(expected)
-        matcher = HaltBefore(self.start_pattern, self.continuation_pattern)
+        matcher = self.matcher_class(self.start_pattern, self.continuation_pattern)
         current_time = time.time()
 
         actual = matcher.readline(line, current_time)
@@ -474,7 +483,7 @@ class HaltBeforeTestCase(unittest.TestCase):
         expected_last = b"--begin\n"
 
         line = make_string(expected)
-        matcher = HaltBefore(self.start_pattern, self.continuation_pattern)
+        matcher = self.matcher_class(self.start_pattern, self.continuation_pattern)
         current_time = time.time()
 
         actual = matcher.readline(line, current_time)
@@ -492,7 +501,7 @@ class HaltBeforeTestCase(unittest.TestCase):
         line1 = b"single line\n"
         line2 = b"another single  line\n"
         line = make_string(line1 + line2)
-        matcher = HaltBefore(self.start_pattern, self.continuation_pattern)
+        matcher = self.matcher_class(self.start_pattern, self.continuation_pattern)
         current_time = time.time()
 
         actual = matcher.readline(line, current_time)
@@ -507,7 +516,7 @@ class HaltBeforeTestCase(unittest.TestCase):
         expected = b"--begin\n"
         line = make_string(expected)
 
-        matcher = HaltBefore(
+        matcher = self.matcher_class(
             self.start_pattern, self.continuation_pattern, line_completion_wait_time=5
         )
         current_time = time.time()
@@ -524,7 +533,7 @@ class HaltBeforeTestCase(unittest.TestCase):
         expected = b"--begin\nMultiline\n"
         line = make_string(expected)
 
-        matcher = HaltBefore(
+        matcher = self.matcher_class(
             self.start_pattern, self.continuation_pattern, line_completion_wait_time=5
         )
         current_time = time.time()
@@ -542,7 +551,7 @@ class HaltBeforeTestCase(unittest.TestCase):
 
         line = make_string(expected + b" multiline\n")
 
-        matcher = HaltBefore(
+        matcher = self.matcher_class(
             self.start_pattern, self.continuation_pattern, max_line_length=7
         )
         current_time = time.time()
@@ -558,7 +567,7 @@ class HaltBeforeTestCase(unittest.TestCase):
         remainder = b"will be cut\n"
         line = make_string(expected + remainder)
 
-        matcher = HaltBefore(
+        matcher = self.matcher_class(
             self.start_pattern, self.continuation_pattern, max_line_length=28
         )
         current_time = time.time()
@@ -574,7 +583,7 @@ class HaltBeforeTestCase(unittest.TestCase):
         remainder = b"will be cut\n"
         line = make_string(expected + remainder)
 
-        matcher = HaltBefore(
+        matcher = self.matcher_class(
             self.start_pattern, self.continuation_pattern, max_line_length=41
         )
         current_time = time.time()
@@ -587,6 +596,9 @@ class HaltBeforeTestCase(unittest.TestCase):
 
 
 class HaltWithTestCase(unittest.TestCase):
+    # matcher_class defaults to the legacy matcher, but is changed for the enhanced grouper tests
+    matcher_class = HaltWith
+
     def setUp(self):
         self.start_pattern = r"^--begin"
         self.continuation_pattern = r"^--end"
@@ -596,7 +608,7 @@ class HaltWithTestCase(unittest.TestCase):
         expected_next = b"next line\n"
         line = make_string(expected + expected_next)
 
-        matcher = HaltWith(self.start_pattern, self.continuation_pattern)
+        matcher = self.matcher_class(self.start_pattern, self.continuation_pattern)
         current_time = time.time()
         actual = matcher.readline(line, current_time)
         self.assertEqual(expected, actual)
@@ -612,7 +624,7 @@ class HaltWithTestCase(unittest.TestCase):
         expected_next = b"--end\n"
 
         line = make_string(expected + expected_next)
-        matcher = HaltWith(self.start_pattern, self.continuation_pattern)
+        matcher = self.matcher_class(self.start_pattern, self.continuation_pattern)
         current_time = time.time()
 
         actual = matcher.readline(line, current_time)
@@ -627,7 +639,7 @@ class HaltWithTestCase(unittest.TestCase):
         expected_last = b"next line\n"
 
         line = make_string(expected)
-        matcher = HaltWith(self.start_pattern, self.continuation_pattern)
+        matcher = self.matcher_class(self.start_pattern, self.continuation_pattern)
         current_time = time.time()
 
         actual = matcher.readline(line, current_time)
@@ -646,7 +658,7 @@ class HaltWithTestCase(unittest.TestCase):
         expected_end = b"--end\n"
 
         line = make_string(expected)
-        matcher = HaltWith(self.start_pattern, self.continuation_pattern)
+        matcher = self.matcher_class(self.start_pattern, self.continuation_pattern)
         current_time = time.time()
 
         actual = matcher.readline(line, current_time)
@@ -664,7 +676,7 @@ class HaltWithTestCase(unittest.TestCase):
         line1 = b"single line\n"
         line2 = b"another single  line\n"
         line = make_string(line1 + line2)
-        matcher = HaltWith(self.start_pattern, self.continuation_pattern)
+        matcher = self.matcher_class(self.start_pattern, self.continuation_pattern)
         current_time = time.time()
 
         actual = matcher.readline(line, current_time)
@@ -679,7 +691,7 @@ class HaltWithTestCase(unittest.TestCase):
         expected = b"--begin\n"
         line = make_string(expected)
 
-        matcher = HaltWith(
+        matcher = self.matcher_class(
             self.start_pattern, self.continuation_pattern, line_completion_wait_time=5
         )
         current_time = time.time()
@@ -696,7 +708,7 @@ class HaltWithTestCase(unittest.TestCase):
         expected = b"--begin\nMultiline\n"
         line = make_string(expected)
 
-        matcher = HaltWith(
+        matcher = self.matcher_class(
             self.start_pattern, self.continuation_pattern, line_completion_wait_time=5
         )
         current_time = time.time()
@@ -714,7 +726,7 @@ class HaltWithTestCase(unittest.TestCase):
 
         line = make_string(expected + b" multiline\n")
 
-        matcher = HaltWith(
+        matcher = self.matcher_class(
             self.start_pattern, self.continuation_pattern, max_line_length=7
         )
         current_time = time.time()
@@ -730,7 +742,7 @@ class HaltWithTestCase(unittest.TestCase):
         remainder = b"will be cut\n"
         line = make_string(expected + remainder)
 
-        matcher = HaltWith(
+        matcher = self.matcher_class(
             self.start_pattern, self.continuation_pattern, max_line_length=28
         )
         current_time = time.time()

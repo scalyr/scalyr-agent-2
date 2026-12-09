@@ -1,0 +1,10 @@
+// The "lineGroupers" of the "mysqlSlowQueryLog" built-in parser, as published at https://app.scalyr.com/help/built-in-parsers.
+// Only "lineGroupers" is read by the agent.
+{
+  lineGroupers: [
+    {
+      start: "^# User",
+      haltBefore: "^# (User|Time)"
+    }
+  ]
+}

@@ -10,7 +10,7 @@ USER root
 
 RUN apt install -y python3
 
-RUN apt install -y build-essential
+RUN apt update -y && apt install -y build-essential
 RUN apt install -y python3-pip python3-dev
 RUN apt install -y python3.12-venv
 

@@ -1,0 +1,13 @@
+// The "lineGroupers" of the "redshift" built-in parser, as published at https://app.scalyr.com/help/built-in-parsers.
+// Only "lineGroupers" is read by the agent.
+{
+  lineGroupers: [
+    {
+      // Activity logs messages can contain multiple lines. They start with a line like
+      // '2016-01-25T23:00:13Z UTC ... and continue until the next such line. Connection log
+      // messages, which begin like "initiating session |Mon, 25 Jan 2016", are excluded.
+      start: "^'20",
+      haltBefore: "^'20|^[a-z ]+\\|[a-z]+, [0-9]+ [a-z]+ [0-9]+ "
+    }
+  ]
+}

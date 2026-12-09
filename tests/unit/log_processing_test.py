@@ -30,6 +30,7 @@ import platform
 from datetime import datetime, timezone, timedelta
 from io import open
 
+import mock
 import pytest
 
 import scalyr_agent.util as scalyr_util
@@ -1747,6 +1748,379 @@ class TestLogFileIterator(ScalyrTestCase):
         file_handle = open(path, "w")
         file_handle.truncate(0)
         file_handle.close()
+
+
+class TestLogFileIteratorEnhancedGrouping(ScalyrTestCase):
+    """Reading grouped lines through a `LogFileIterator` with `use_enhanced_line_grouping`."""
+
+    def setUp(self):
+        super(TestLogFileIteratorEnhancedGrouping, self).setUp()
+        self.__tempdir = tempfile.mkdtemp()
+        self.__file_system = FileSystem()
+        self.__path = os.path.join(self.__tempdir, "text.txt")
+        self.__fake_time = 10
+
+        self.append_file(self.__path, b"")
+
+        self.log_file = self._create_iterator({"path": self.__path})
+        self.log_file.set_parameters(max_line_length=5, page_size=20)
+        self.scan_for_new_bytes()
+
+    def tearDown(self):
+        self.log_file.close()
+        shutil.rmtree(self.__tempdir)
+
+    def _create_iterator(self, log_config, config=None):
+        log_config = DEFAULT_CONFIG.parse_log_config(log_config)
+        if config is None:
+            config = DEFAULT_CONFIG
+
+        return LogFileIterator(
+            log_config.get("path", self.__path),
+            config,
+            log_config,
+            file_system=self.__file_system,
+        )
+
+    def readline(self, time_advance=10):
+        self.__fake_time += time_advance
+
+        return self.log_file.readline(current_time=self.__fake_time)
+
+    def scan_for_new_bytes(self, time_advance=10):
+        self.__fake_time += time_advance
+        self.log_file.scan_for_new_bytes(current_time=self.__fake_time)
+
+    def append_file(self, path, *lines):
+        contents = b"".join(lines)
+        file_handle = open(path, "ab")
+        file_handle.write(contents)
+        file_handle.close()
+
+    def _use_raw_grouping_iterator(self, config, groupers):
+        self.log_file.close()
+        self.log_file = self._create_iterator(
+            {"path": self.__path, "lineGroupers": JsonArray(*groupers)},
+            config=config,
+        )
+        self.log_file.set_parameters(max_line_length=100, page_size=100)
+        self.scan_for_new_bytes()
+
+    def _read_lines(self, count, time_advance=10):
+        """Returns the lines of the non-empty reads out of `count` reads."""
+        lines = [self.readline(time_advance=time_advance).line for _ in range(count)]
+        return [line for line in lines if line]
+
+    def _read_halt_before_group_records(self, config):
+        """Reads a haltBefore group of raw lines through a real iterator built from `config`."""
+        self._use_raw_grouping_iterator(
+            config, [JsonObject({"start": "^2026", "haltBefore": "^2026"})]
+        )
+        self.append_file(self.__path, b"2026 a\n  cont\n2026 b\n2026 c\n2026 d\n")
+        self.scan_for_new_bytes()
+        return self._read_lines(6, time_advance=100)
+
+    def test_enhanced_line_grouping_flag_selects_the_halt_before_output(self):
+        config = _create_configuration({"use_enhanced_line_grouping": True})
+        self.assertEqual(
+            [b"2026 a\n  cont", b"2026 b\n", b"2026 c\n", b"2026 d\n"],
+            self._read_halt_before_group_records(config),
+        )
+        # With the flag off, the line that ends a haltBefore group is lost
+        self.assertEqual(
+            [b"2026 a\n  cont\n", b"2026 b\n", b"2026 d\n"],
+            self._read_halt_before_group_records(DEFAULT_CONFIG),
+        )
+
+    def test_enhanced_line_grouping_trims_the_trailing_newline_of_raw_groups_only(self):
+        config = _create_configuration({"use_enhanced_line_grouping": True})
+        self._use_raw_grouping_iterator(config, [DEFAULT_CONTINUE_THROUGH])
+        self.append_file(
+            self.__path, b"--multi\n--continue\n", b"single\n", b"--multi\n", b"end\n"
+        )
+        self.scan_for_new_bytes()
+
+        self.assertEqual(
+            [b"--multi\n--continue", b"single\n", b"--multi\n", b"end\n"],
+            self._read_lines(5, time_advance=100),
+        )
+
+    def test_enhanced_line_grouping_trims_a_crlf_group_ending(self):
+        config = _create_configuration({"use_enhanced_line_grouping": True})
+        self._use_raw_grouping_iterator(config, [DEFAULT_CONTINUE_THROUGH])
+        self.append_file(self.__path, b"--multi\r\n--continue\r\n", b"single\r\n")
+        self.scan_for_new_bytes()
+
+        self.assertEqual(
+            [b"--multi\r\n--continue", b"single\r\n"],
+            self._read_lines(3, time_advance=100),
+        )
+
+    JAVA_TRACE_GROUPERS = JsonArray(
+        JsonObject({"start": r"^java\.", "continueThrough": r"^\s+at "})
+    )
+
+    @staticmethod
+    def _docker_record(message, stream="stderr", time="2015-08-03T09:12:43.56064743Z"):
+        return (
+            '{"log": "%s", "stream": "%s", "time": "%s"}\n' % (message, stream, time)
+        ).encode("utf-8")
+
+    def _use_json_grouping_iterator(self, enhanced=True, groupers=JAVA_TRACE_GROUPERS):
+        self.log_file.close()
+        config = _create_configuration({"use_enhanced_line_grouping": enhanced})
+        log_config = {"path": self.__path, "parse_lines_as_json": True}
+        if groupers is not None:
+            log_config["lineGroupers"] = groupers
+        self.log_file = self._create_iterator(log_config, config=config)
+        self.log_file.set_parameters(max_line_length=1000, page_size=2000)
+        self.scan_for_new_bytes()
+
+    def _append_java_trace(self, *extra):
+        records = [
+            self._docker_record("java.lang.RuntimeException: boom\\n"),
+            self._docker_record("\\tat com.foo.Bar\\n"),
+            self._docker_record("\\tat com.foo.Baz\\n"),
+        ] + list(extra)
+        self.append_file(self.__path, *records)
+        self.scan_for_new_bytes()
+        return records
+
+    def test_json_grouping_matches_the_message_and_joins_the_group(self):
+        self._use_json_grouping_iterator()
+        records = self._append_java_trace(self._docker_record("next\\n", "stdout"))
+
+        record = self.readline()
+        self.assertEqual(
+            b"java.lang.RuntimeException: boom\n\tat com.foo.Bar\n\tat com.foo.Baz",
+            record.line,
+        )
+        self.assertEqual(1438593163560647430, record.timestamp)
+        self.assertEqual("stderr", record.attrs["stream"])
+        self.assertEqual("2015-08-03T09:12:43.56064743Z", record.attrs["raw_timestamp"])
+        self.assertEqual(sum(len(r) for r in records[:3]), record.raw_line_len)
+
+        record = self.readline()
+        self.assertEqual(b"next\n", record.line)
+        self.assertEqual("stdout", record.attrs["stream"])
+
+    def test_json_grouping_includes_an_undecodable_record_as_raw_text(self):
+        self._use_json_grouping_iterator()
+        self.append_file(
+            self.__path,
+            self._docker_record("java.lang.RuntimeException: boom\\n"),
+            b"\tat not json at all\n",
+            self._docker_record("\\tat com.foo.Baz\\n"),
+            self._docker_record("next\\n"),
+            b"final record without a newline",
+        )
+        self.scan_for_new_bytes()
+
+        record = self.readline()
+        self.assertEqual(
+            b"java.lang.RuntimeException: boom\n\tat not json at all\n\tat com.foo.Baz",
+            record.line,
+        )
+        self.assertEqual(b"next\n", self.readline().line)
+        self.assertEqual(
+            [b"final record without a newline"], self._read_lines(3, time_advance=100)
+        )
+
+    def test_json_grouping_group_is_reread_identically_after_a_seek_back(self):
+        self._use_json_grouping_iterator()
+        self._append_java_trace(self._docker_record("next\\n"))
+        position = self.log_file.tell()
+
+        first = self.readline()
+        self.log_file.seek(position)
+        again = self.readline()
+
+        self.assertEqual(first.line, again.line)
+        self.assertEqual(first.timestamp, again.timestamp)
+        self.assertEqual(first.attrs, again.attrs)
+        self.assertEqual(first.raw_line_len, again.raw_line_len)
+
+    def test_flag_off_keeps_legacy_per_record_output_for_json_and_cri(self):
+        for fmt, use_iterator in (
+            ("json", self._use_json_grouping_iterator),
+            ("cri", self._use_cri_grouping_iterator),
+        ):
+            use_iterator(enhanced=False)
+            self.append_file(
+                self.__path,
+                self._record(fmt, "java.lang.RuntimeException: boom"),
+                self._record(fmt, "\tat com.foo.Bar"),
+            )
+            self.scan_for_new_bytes()
+            self.assertEqual(
+                b"java.lang.RuntimeException: boom\n", self.readline().line, fmt
+            )
+            self.assertEqual(b"\tat com.foo.Bar\n", self.readline().line, fmt)
+
+    def test_message_extractor_is_only_built_for_json_and_cri_with_groupers_and_flag(
+        self,
+    ):
+        json_logs = {"parse_lines_as_json": True}
+        cri_logs = {"parse_format": "cri"}
+        groupers = self.JAVA_TRACE_GROUPERS
+        for enhanced, format_config, groupers_config, expect_extractor in [
+            (True, json_logs, groupers, True),
+            (False, json_logs, groupers, False),
+            (True, json_logs, None, False),
+            (True, {"parse_lines_as_json": False}, groupers, False),
+            (True, cri_logs, groupers, True),
+            (False, cri_logs, groupers, False),
+            (True, cri_logs, None, False),
+        ]:
+            self.log_file.close()
+            config = _create_configuration({"use_enhanced_line_grouping": enhanced})
+            log_config = dict(format_config, path=self.__path)
+            if groupers_config is not None:
+                log_config["lineGroupers"] = groupers_config
+            with mock.patch.object(
+                LineMatcher,
+                "create_line_matchers",
+                wraps=LineMatcher.create_line_matchers,
+            ) as create:
+                self.log_file = self._create_iterator(log_config, config=config)
+            extractor = create.call_args[1].get("message_extractor")
+            self.assertEqual(expect_extractor, extractor is not None, log_config)
+
+    @staticmethod
+    def _cri_record(
+        message, stream="stderr", tag="F", time="2015-08-03T09:12:43.56064743Z"
+    ):
+        return ("%s %s %s %s\n" % (time, stream, tag, message)).encode("utf-8")
+
+    def _use_cri_grouping_iterator(self, enhanced=True):
+        self.log_file.close()
+        config = _create_configuration({"use_enhanced_line_grouping": enhanced})
+        self.log_file = self._create_iterator(
+            {
+                "path": self.__path,
+                "parse_format": "cri",
+                "lineGroupers": self.JAVA_TRACE_GROUPERS,
+            },
+            config=config,
+        )
+        self.log_file.set_parameters(
+            max_line_length=1000, page_size=2000, max_extended_line_length=2000
+        )
+        self.scan_for_new_bytes()
+
+    def test_cri_grouping_joins_the_group_and_keeps_first_record_metadata(self):
+        self._use_cri_grouping_iterator()
+        self.append_file(
+            self.__path,
+            self._cri_record("java.lang.RuntimeException: boom"),
+            self._cri_record(
+                "\tat com.foo.Bar", stream="stdout", time="2015-08-03T09:12:44.0Z"
+            ),
+            self._cri_record("next", "stdout"),
+        )
+        self.scan_for_new_bytes()
+
+        # Records group by adjacency, so the group has the first record's stream and timestamp
+        record = self.readline()
+        self.assertEqual(
+            b"java.lang.RuntimeException: boom\n\tat com.foo.Bar", record.line
+        )
+        self.assertEqual(1438593163560647430, record.timestamp)
+        self.assertEqual("stderr", record.attrs["stream"])
+        self.assertEqual(1438593163560647430, record.attrs["raw_timestamp"])
+        record = self.readline()
+        self.assertEqual(b"next\n", record.line)
+        self.assertEqual("stdout", record.attrs["stream"])
+
+    def test_cri_grouping_partial_fragments_lose_nothing_but_do_not_group(self):
+        # Fragments are matched individually, so they do not group, but no message is lost
+        self._use_cri_grouping_iterator()
+        self.append_file(
+            self.__path,
+            self._cri_record("java.lang.Runtime", tag="P"),
+            self._cri_record("Exception: boom"),
+            self._cri_record("\tat com.foo.Bar"),
+            self._cri_record("next"),
+        )
+        self.scan_for_new_bytes()
+
+        self.assertEqual(
+            [
+                b"java.lang.RuntimeException: boom\n",
+                b"\tat com.foo.Bar\n",
+                b"next\n",
+            ],
+            self._read_lines(5),
+        )
+
+    def test_cri_grouping_skips_an_unparsable_record_without_raising(self):
+        self._use_cri_grouping_iterator()
+        self.append_file(
+            self.__path,
+            self._cri_record("java.lang.RuntimeException: boom"),
+            b"\tat this is not a cri record\n",
+            self._cri_record("\tat com.foo.Baz"),
+            self._cri_record("next"),
+        )
+        self.scan_for_new_bytes()
+
+        record = self.readline()
+        self.assertEqual(
+            b"java.lang.RuntimeException: boom\n\tat com.foo.Baz", record.line
+        )
+
+    def test_grouped_container_records_over_the_byte_budget_lose_and_corrupt_nothing(
+        self,
+    ):
+        # A group larger than the matcher's byte budget ends at a record boundary, not in the middle of a record
+        for fmt in ("json", "cri"):
+            config = _create_configuration(
+                {
+                    "use_enhanced_line_grouping": True,
+                    "max_line_size": 1000,
+                    "internal_parse_max_line_size": 1500,
+                }
+            )
+            self.log_file.close()
+            self.log_file = self._create_iterator(
+                {
+                    "path": self.__path,
+                    "parse_format": fmt,
+                    "lineGroupers": JsonArray(
+                        JsonObject({"start": r"^\S", "continueThrough": r"^\s+"})
+                    ),
+                },
+                config=config,
+            )
+            self.log_file.set_parameters(
+                max_line_length=1000, page_size=4000, max_extended_line_length=1500
+            )
+            self.scan_for_new_bytes()
+            records = [self._record(fmt, "START")] + [
+                self._record(fmt, "\\tat x.mtok%d(X.java:%d)" % (n, n))
+                for n in range(60)
+            ]
+            self.append_file(self.__path, *records, self._record(fmt, "END"))
+            self.scan_for_new_bytes()
+
+            text = [
+                line.decode("utf-8")
+                for line in self._read_lines(200, time_advance=100)
+            ]
+            joined = "\n".join(text)
+            self.assertGreater(len(text), 2, fmt)
+            for n in range(60):
+                self.assertEqual(1, joined.count("mtok%d(" % n), (fmt, n))
+            self.assertNotIn("stderr", joined, fmt)
+            self.assertNotIn('"log"', joined, fmt)
+
+    @staticmethod
+    def _record(fmt, message):
+        if fmt == "json":
+            return TestLogFileIteratorEnhancedGrouping._docker_record(
+                message.replace("\t", "\\t") + "\\n"
+            )
+        return TestLogFileIteratorEnhancedGrouping._cri_record(message)
 
 
 class TestLogLineRedactor(ScalyrTestCase):

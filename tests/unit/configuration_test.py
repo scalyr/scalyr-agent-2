@@ -2659,6 +2659,127 @@ class TestConfiguration(TestConfigurationBase):
         assert monitors_ids["not_essential_default"]["stop_agent_on_failure"] is False
 
 
+class TestParserDefinitionResolution(TestConfigurationBase):
+    """Named parser definitions supplying `lineGroupers`."""
+
+    GROUPERS = '{lineGroupers: [{start: "^20", continueThrough: "^[^0-9]"}]}'
+
+    def _write_definition(self, name, contents=None):
+        directory = os.path.join(self._config_dir, "parsers.d")
+        if not os.path.isdir(directory):
+            os.makedirs(directory)
+        with open(os.path.join(directory, name + ".json"), "w") as f:
+            f.write(contents or self.GROUPERS)
+
+    def _parse(self, enhanced=True, logs='{path: "/var/log/app.log", parser: "myApp"}'):
+        self._write_file_with_separator_conversion(
+            """ {
+            api_key: "hi there"
+            use_enhanced_line_grouping: %s
+            logs: [ %s ]
+          }
+        """
+            % ("true" if enhanced else "false", logs)
+        )
+        config = self._create_test_configuration_instance()
+        config.parse()
+        return config
+
+    def _app_log(self, config):
+        app_log_path = self.convert_path("/var/log/app.log")
+        return [c for c in config.log_configs if c["path"] == app_log_path][0]
+
+    def test_definition_supplies_line_groupers_for_static_and_parsed_logs(self):
+        self._write_definition("myApp")
+        config = self._parse()
+        groupers = self._app_log(config)["lineGroupers"]
+        self.assertEqual(1, len(groupers))
+        self.assertEqual("^20", groupers[0]["start"])
+
+        log_config = config.parse_log_config(
+            JsonObject(path="/var/log/x.log", attributes=JsonObject(parser="myApp"))
+        )
+        self.assertEqual(1, len(log_config["lineGroupers"]))
+
+        # A parser without a definition file leaves the log without groupers
+        log_config = config.parse_log_config(
+            JsonObject(path="/var/log/x.log", attributes=JsonObject(parser="other"))
+        )
+        self.assertEqual(0, len(log_config["lineGroupers"]))
+
+    def test_stanza_line_groupers_are_not_overridden(self):
+        self._write_definition("myApp")
+        config = self._parse(
+            logs="""{path: "/var/log/app.log", parser: "myApp",
+                lineGroupers: [{start: "^X", haltWith: ";$"}]}"""
+        )
+        groupers = self._app_log(config)["lineGroupers"]
+        self.assertEqual(["^X"], [g["start"] for g in groupers])
+
+    def test_flag_off_never_reads_the_directory(self):
+        self._write_definition("myApp")
+        with mock.patch("scalyr_agent.configuration.ParserDefinitions") as definitions:
+            config = self._parse(enhanced=False)
+            config.parse_log_config({"path": "/var/log/x.log", "parser": "myApp"})
+        self.assertEqual(0, definitions.call_count)
+        self.assertEqual(0, len(self._app_log(config)["lineGroupers"]))
+
+    def test_directory_option_defaults_to_parsers_d_next_to_the_config_file(self):
+        config = self._parse(logs="")
+        self.assertEqual(
+            os.path.join(self._config_dir, "parsers.d"),
+            config.parser_definitions_directory,
+        )
+
+    def test_edited_definition_changes_a_static_log_so_config_reloads(self):
+        self._write_definition("myApp")
+        before = self._parse()
+        self._write_definition(
+            "myApp", '{lineGroupers: [{start: "^Z", continueThrough: "^ "}]}'
+        )
+        after = self._parse()
+        self.assertFalse(before.equivalent(after))
+        # Parsing the same instance again reads the edited definition
+        before.parse()
+        self.assertEqual("^Z", self._app_log(before)["lineGroupers"][0]["start"])
+
+
+class TestLineGrouperCapsValidation(TestConfigurationBase):
+    """Validation of the per-spec `maxLines`/`maxChars` caps."""
+
+    def _parse(self, grouper, enhanced=True):
+        self._write_file_with_separator_conversion(
+            """ {
+            api_key: "hi there"
+            use_enhanced_line_grouping: %s
+            logs: [ {
+              path: "/var/log/app.log"
+              lineGroupers: [ { start: "^a", continueThrough: "^b", %s } ]
+            } ]
+          }
+        """
+            % ("true" if enhanced else "false", grouper)
+        )
+        config = self._create_test_configuration_instance()
+        config.parse()
+        return config
+
+    def test_valid_and_absent_caps_do_not_raise_and_are_unchecked_when_the_flag_is_off(
+        self,
+    ):
+        self._parse("maxLines: 3, maxChars: 100")
+        self._parse('maxLines: "3", maxChars: "100"')
+        self._parse("")
+        self._parse('maxLines: 0, maxChars: "abc"', enhanced=False)
+
+    def test_zero_negative_and_non_numeric_caps_are_rejected(self):
+        for field in ("maxLines", "maxChars"):
+            for value in ("0", "-1", '"abc"'):
+                with self.assertRaises(BadConfiguration) as raised:
+                    self._parse("%s: %s" % (field, value))
+                self.assertEqual(field, raised.exception.field, value)
+
+
 class TestParseArrayOfStrings(TestConfigurationBase):
     def test_none(self):
         self.assertIsNone(parse_array_of_strings(None))
