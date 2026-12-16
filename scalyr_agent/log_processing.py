@@ -431,6 +431,8 @@ class LogFileIterator:
         self.__enhanced_grouping = bool(
             config.use_enhanced_line_grouping and log_config["lineGroupers"]
         )
+        # dict of matchers to the line that hit a cap
+        self.__capped_matcher_indexes = {} if self.__enhanced_grouping else None
         # when using line groupers on json and cri logs, extract the message inside the records
         message_extractor = None
         if self.__enhanced_grouping and self.__parse_format in ("json", "cri"):
@@ -646,6 +648,12 @@ class LogFileIterator:
 
         # We zero center the mark position.
         position_delta = mark_position
+        if self.__enhanced_grouping and self.__capped_matcher_indexes:
+            self.__capped_matcher_indexes = dict(
+                (position - position_delta, matcher_index)
+                for position, matcher_index in self.__capped_matcher_indexes.items()
+                if position >= position_delta
+            )
         for pending_file in new_pending_files:
             pending_file.position_start -= position_delta
             pending_file.position_end -= position_delta
@@ -1126,7 +1134,7 @@ class LogFileIterator:
 
     def __read_extended_line(self, current_time):
         # read a complete line from our line_matcher
-        next_line = self.__line_matcher.readline(self.__buffer, current_time)
+        next_line = self.__match_line(current_time)
 
         # Check to see if we allow for extended lines, and if so, then read more pages so that
         # we can parse an entire extended line.
@@ -1142,9 +1150,34 @@ class LogFileIterator:
                     self.__page_size, check_for_new_lines=True
                 ):
                     break
-            next_line = self.__line_matcher.readline(self.__buffer, current_time)
+            next_line = self.__match_line(current_time)
 
         return next_line
+
+    def __match_line(self, current_time):
+        """Reads a line from the line matcher.  With enhanced grouping, passes the matcher that cap-split the group
+        before this position and records the matcher that splits a group in this read."""
+        if not self.__enhanced_grouping:
+            # default to legacy readline behavior
+            return self.__line_matcher.readline(self.__buffer, current_time)
+
+        # read the next line, passing the matcher hit the cap for the group before it, if any, to start the line
+        line = self.__line_matcher.readline(
+            self.__buffer,
+            current_time,
+            forced_start_matcher_index=self.__capped_matcher_indexes.get(
+                self.__determine_mark_position(self.__buffer.tell())
+            )
+            if self.__capped_matcher_indexes
+            else None,
+        )
+
+        # if this read ended at a cap, record where the next group starts and the matcher that must start it
+        if line and self.__line_matcher.capped_matcher_index is not None:
+            self.__capped_matcher_indexes[
+                self.__determine_mark_position(self.__buffer.tell())
+            ] = self.__line_matcher.capped_matcher_index
+        return line
 
     def __read_next_fragment_from_extended_line_buffer(self):
         """Return the next fragment from the extended line buffer for the current position.
@@ -1199,6 +1232,8 @@ class LogFileIterator:
         self.__position += skipping
         # Force us to re-read the memory buffer.
         self.__reset_buffer()
+        if self.__enhanced_grouping and self.__capped_matcher_indexes:
+            self.__capped_matcher_indexes.clear()
 
         return skipping
 

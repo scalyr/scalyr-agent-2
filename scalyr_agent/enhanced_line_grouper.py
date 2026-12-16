@@ -46,19 +46,23 @@ class EnhancedLineGrouper(LineGrouper):
         self._max_chars = kwargs.pop("max_chars", None)
         super(EnhancedLineGrouper, self).__init__(*args, **kwargs)
 
-    def _readline(self, file_like, max_length=0):
+    def _readline(self, file_like, max_length=0, forced_start=False):
         """Takes a file_like object (e.g. anything conforming to python's file interface)
         and returns either a full line, or a partial line.
         @param file_like: a file like object (e.g. StringIO)
         @param max_length: the maximum length to read from the file_like object
+        @param forced_start: Whether the line at the current position starts a group because it hit a cap.
 
         @returns - (string,bool) the content read from the file_like object and whether
         this is a partial line or not.  This function always returns either an empty string ''
-        or a complete multi-line string.
+        or a complete multi-line string.  Sets `ended_at_cap` for the caller to read.
         """
         # default to our own max_line_length if no max_length is specified
         if max_length == 0:
             max_length = self.max_line_length
+
+        # set by `_continues` when a cap was hit so the next group continues this one
+        self.ended_at_cap = False
 
         start_offset = file_like.tell()
         start_line, partial = LineMatcher._readline(self, file_like, max_length)
@@ -70,11 +74,17 @@ class EnhancedLineGrouper(LineGrouper):
         # NOTE: When decoding line data we simply ignore any invalid or partial unicode sequences
         # This way we still ingest rest of the data even if part of it is malformed or corrupted.
         start_text = self._match_text(start_line)
-        if not self._start_line(start_text):
-            file_like.seek(start_offset)
-            return b"", False
-        if self._ends_on_start(start_text):
-            return start_line, False
+        if forced_start:
+            # if a cap was hit, this line starts the next one under the previous matcher without a `start` match
+            if not start_line:
+                return b"", False
+            self._begin_forced_group()
+        else:
+            if not self._start_line(start_text):
+                file_like.seek(start_offset)
+                return b"", False
+            if self._ends_on_start(start_text):
+                return start_line, False
 
         max_length -= len(start_line)
         next_offset = file_like.tell()
@@ -96,6 +106,9 @@ class EnhancedLineGrouper(LineGrouper):
             return start_line + next_line, False
 
         if not self._continues(next_text, group_lines, group_chars):
+            if next_partial:
+                # the line is still being written and is read again
+                self.ended_at_cap = False
             file_like.seek(next_offset)
             return start_line, False
 
@@ -135,10 +148,14 @@ class EnhancedLineGrouper(LineGrouper):
         return record.decode("utf-8", self.DECODE_ERRORS_VALUE)
 
     def _continues(self, next_text, group_lines, group_chars):
-        """Returns whether the next line matches the continuation pattern and fits the caps."""
-        return self._continue_line(next_text) and not self._group_is_full(
-            group_lines, group_chars, next_text
-        )
+        """Returns whether the next line matches the continuation pattern and fits under the caps.
+        Sets ended_at_cap when the rule should include the line but we hit a cap."""
+        if not self._continue_line(next_text):
+            return False
+        if self._group_is_full(group_lines, group_chars, next_text):
+            self.ended_at_cap = True
+            return False
+        return True
 
     def _group_is_full(self, group_lines, group_chars, next_text):
         """Returns whether adding the next line would exceed `maxLines` or `maxChars`.  Each line join counts as
@@ -159,6 +176,9 @@ class EnhancedLineGrouper(LineGrouper):
     def _ends_on_start(self, line):
         """Returns whether a line that starts a multiline also ends it.  Defaults to false."""
         return False
+
+    def _begin_forced_group(self):
+        """Starts a group for a forced start without invoking `start_line`."""
 
 
 class EnhancedContinueThrough(ContinueThrough, EnhancedLineGrouper):

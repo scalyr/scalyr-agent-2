@@ -55,6 +55,7 @@ class LineMatcher:
         @param line_completion_wait_time: The maximum amount of time to wait
             if only a partial line is ready
         @param enhanced_grouping: Flag to use client-side grouping rules and honor the `maxLines` and `maxChars` caps
+            A group that ends at a cap continues in the next group under the same grouper.
         @param message_extractor: Optional function from a raw record to the message (bytes, or None) that the
             patterns are matched against
         @return - a line matcher object based on the config
@@ -117,6 +118,7 @@ class LineMatcher:
         self.max_line_length = max_line_length
         self.__line_completion_wait_time = line_completion_wait_time
         self.__partial_line_time = None
+        self.ended_at_cap = False
 
     def readline(self, file_like, current_time):
         # save the original position
@@ -178,9 +180,20 @@ class LineMatcherCollection(LineMatcher):
     def __init__(self, max_line_length=5 * 1024, line_completion_wait_time=5 * 60):
         LineMatcher.__init__(self, max_line_length, line_completion_wait_time)
         self.__matchers = []
+        self.capped_matcher_index = None
+        self.__forced_start_matcher_index = None
 
     def add_matcher(self, matcher):
         self.__matchers.append(matcher)
+
+    def readline(self, file_like, current_time, forced_start_matcher_index=None):
+        """As `LineMatcher.readline`.
+        @param forced_start_matcher_index: The index of the matcher that cap-split the group that ended at the current
+            position.  The line there starts a group under that matcher without testing the `start` pattern.
+        """
+        self.__forced_start_matcher_index = forced_start_matcher_index
+        self.capped_matcher_index = None
+        return LineMatcher.readline(self, file_like, current_time)
 
     def _readline(self, file_like, max_length=0):
         """Takes a file_like object (e.g. anything conforming to python's file interface
@@ -198,13 +211,22 @@ class LineMatcherCollection(LineMatcher):
         if max_length == 0:
             max_length = self.max_line_length
 
+        if self.__forced_start_matcher_index is not None:
+            matcher = self.__matchers[self.__forced_start_matcher_index]
+            line, partial = matcher._readline(file_like, max_length, forced_start=True)
+            if matcher.ended_at_cap:
+                self.capped_matcher_index = self.__forced_start_matcher_index
+            return line, partial
+
         line = None
         partial = False
-        for matcher in self.__matchers:
+        for index, matcher in enumerate(self.__matchers):
             offset = file_like.tell()
             # if we have a line, then break out of the loop
             line, partial = matcher._readline(file_like, max_length)
             if line:
+                if matcher.ended_at_cap:
+                    self.capped_matcher_index = index
                 break
 
             # no match, so reset back to the original offset to prepare for the next line
@@ -405,6 +427,11 @@ class ContinuePast(LineGrouper):
 
         return result
 
+    def _begin_forced_group(self):
+        # begin group without calling start_line
+        self.__grouping = True
+        self.__last_line = False
+
     def _continue_line(self, line):
         # if the previous call saw the last line of the pattern, then the next call should always return False
         if self.__last_line:
@@ -467,6 +494,10 @@ class HaltWith(LineGrouper):
         result = LineGrouper._start_line(self, line)
         self.__last_line = False
         return result
+
+    def _begin_forced_group(self):
+        # begin group without calling start_line
+        self.__last_line = False
 
     def _continue_line(self, line):
         # if we have previously been flagged that the last line has been reached, then return False to stop

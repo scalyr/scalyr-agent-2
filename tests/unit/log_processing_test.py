@@ -1770,7 +1770,7 @@ class TestLogFileIteratorEnhancedGrouping(ScalyrTestCase):
         self.log_file.close()
         shutil.rmtree(self.__tempdir)
 
-    def _create_iterator(self, log_config, config=None):
+    def _create_iterator(self, log_config, config=None, checkpoint=None):
         log_config = DEFAULT_CONFIG.parse_log_config(log_config)
         if config is None:
             config = DEFAULT_CONFIG
@@ -1780,6 +1780,7 @@ class TestLogFileIteratorEnhancedGrouping(ScalyrTestCase):
             config,
             log_config,
             file_system=self.__file_system,
+            checkpoint=checkpoint,
         )
 
     def readline(self, time_advance=10):
@@ -1796,6 +1797,10 @@ class TestLogFileIteratorEnhancedGrouping(ScalyrTestCase):
         file_handle = open(path, "ab")
         file_handle.write(contents)
         file_handle.close()
+
+    def write_file(self, path, *lines):
+        with open(path, "wb") as file_handle:
+            file_handle.write(b"".join(lines))
 
     def _use_raw_grouping_iterator(self, config, groupers):
         self.log_file.close()
@@ -1855,6 +1860,196 @@ class TestLogFileIteratorEnhancedGrouping(ScalyrTestCase):
             [b"--multi\r\n--continue", b"single\r\n"],
             self._read_lines(3, time_advance=100),
         )
+
+    def test_a_group_of_601_lines_ends_at_max_lines_and_continues(self):
+        self._use_capped_iterator(
+            {
+                "start": "^--multi",
+                "continueThrough": "^--continue",
+                "maxChars": 100000,
+            },
+            max_lines=250,
+            max_line_length=100000,
+            page_size=100000,
+        )
+        self.append_file(
+            self.__path,
+            b"--multi\n",
+            *[b"--continue " + b"x" * 73 + b"\n"] * 600,
+            b"single\n"
+        )
+        self.scan_for_new_bytes()
+
+        # 601 lines in a group of at most 250, then the line after it
+        self.assertEqual(
+            [250, 250, 101, 1],
+            [len(group.split(b"\n")) for group in self._read_groups(8)],
+        )
+
+    CAPPED_GROUPERS = {
+        "continueThrough": {"start": "^a", "continueThrough": "^b"},
+        "continuePast": {"start": "^a", "continuePast": "^b"},
+        "haltBefore": {"start": "^a", "haltBefore": "^c"},
+        "haltWith": {"start": "^a", "haltWith": "^c"},
+    }
+    CAPPED_DATA = b"a1\nb2\nb3\nb4\nb5\nb6\nb7\nc8\na9\nb10\n"
+    # the groups of CAPPED_DATA with `maxLines: 3`, as bytes without the final line break
+    CAPPED_EXPECTED = {
+        "continueThrough": [b"a1\nb2\nb3", b"b4\nb5\nb6", b"b7", b"c8", b"a9\nb10"],
+        "continuePast": [b"a1\nb2\nb3", b"b4\nb5\nb6", b"b7\nc8", b"a9\nb10"],
+        "haltBefore": [b"a1\nb2\nb3", b"b4\nb5\nb6", b"b7", b"c8", b"a9\nb10"],
+        "haltWith": [b"a1\nb2\nb3", b"b4\nb5\nb6", b"b7\nc8", b"a9\nb10"],
+    }
+
+    def _use_capped_iterator(
+        self, grouper, checkpoint=None, max_lines=3, log_config=None, **params
+    ):
+        """Replaces the iterator with one whose only line grouper is `grouper`, capped at `max_lines`.  Unless it
+        restores a checkpoint it starts on an empty file."""
+        self.log_file.close()
+        if checkpoint is None:
+            open(self.__path, "wb").close()
+        grouper = dict(grouper, maxLines=max_lines) if max_lines else dict(grouper)
+        self.log_file = self._create_iterator(
+            dict(
+                log_config or {},
+                path=self.__path,
+                lineGroupers=JsonArray(JsonObject(grouper)),
+            ),
+            config=_create_configuration({"use_enhanced_line_grouping": True}),
+            checkpoint=checkpoint,
+        )
+        params = dict({"max_line_length": 1000, "page_size": 1000}, **params)
+        self.log_file.set_parameters(**params)
+        self.scan_for_new_bytes()
+
+    def _use_capped_iterator_with_data(self, grouper, **kwargs):
+        """As `_use_capped_iterator`, on a file that holds CAPPED_DATA."""
+        self._use_capped_iterator(grouper, **kwargs)
+        self.append_file(self.__path, self.CAPPED_DATA)
+        self.scan_for_new_bytes()
+
+    def _read_groups(self, count=14):
+        """Reads `count` times and returns the groups without their final line break."""
+        return [g.rstrip(b"\n") for g in self._read_lines(count, time_advance=100)]
+
+    def test_capped_groups_are_the_same_after_a_rollback_for_every_grouper_type(
+        self,
+    ):
+        for name, grouper in self.CAPPED_GROUPERS.items():
+            self._use_capped_iterator_with_data(grouper)
+            position = self.log_file.tell()
+
+            groups = self._read_groups()
+            self.assertEqual(self.CAPPED_EXPECTED[name], groups, name)
+
+            self.log_file.seek(position)
+            self.assertEqual(groups, self._read_groups(), name)
+
+    def test_capped_groups_do_not_change_when_the_iterator_is_marked_between_them(
+        self,
+    ):
+        self._use_capped_iterator_with_data(self.CAPPED_GROUPERS["continueThrough"])
+
+        groups = self._read_groups(1)
+        self.log_file.mark(self.log_file.tell(), current_time=self.__fake_time)
+        groups += self._read_groups(13)
+        self.assertEqual(self.CAPPED_EXPECTED["continueThrough"], groups)
+
+    def test_a_restart_inside_a_capped_group_loses_nothing_and_realigns(self):
+        grouper = self.CAPPED_GROUPERS["continueThrough"]
+        self._use_capped_iterator_with_data(grouper)
+        first = self._read_groups(1)
+        self.log_file.mark(self.log_file.tell(), current_time=self.__fake_time)
+        checkpoint = self.log_file.get_mark_checkpoint()
+
+        # The new iterator has no map, so the first read after the restart is not a forced start
+        self._use_capped_iterator(grouper, checkpoint=checkpoint)
+        rest = self._read_groups()
+        self.assertEqual(
+            self.CAPPED_DATA.rstrip(b"\n"), b"\n".join(first + rest)
+        )
+        self.assertEqual(b"a9\nb10", rest[-1])
+
+    def test_capped_groups_survive_a_rotation_in_the_middle_of_the_group(self):
+        self._use_capped_iterator_with_data(self.CAPPED_GROUPERS["continueThrough"])
+        groups = self._read_groups(1)
+        os.rename(self.__path, self.__path + ".1")
+        self.write_file(self.__path, b"a11\nb12\n")
+        self.scan_for_new_bytes()
+        groups += self._read_groups()
+        self.assertEqual(
+            self.CAPPED_EXPECTED["continueThrough"] + [b"a11\nb12"], groups
+        )
+
+    def test_flag_off_ignores_the_caps(self):
+        self.log_file.close()
+        open(self.__path, "wb").close()
+        self.log_file = self._create_iterator(
+            {
+                "path": self.__path,
+                "lineGroupers": JsonArray(
+                    JsonObject(dict(self.CAPPED_GROUPERS["continueThrough"], maxLines=3))
+                ),
+            }
+        )
+        self.log_file.set_parameters(max_line_length=1000, page_size=1000)
+        self.scan_for_new_bytes()
+        self.append_file(self.__path, self.CAPPED_DATA)
+        self.scan_for_new_bytes()
+        self.assertEqual(
+            b"a1\nb2\nb3\nb4\nb5\nb6\nb7\n", self._read_lines(3, time_advance=100)[0]
+        )
+
+    def test_a_capped_group_larger_than_the_line_size_loses_and_duplicates_nothing(
+        self,
+    ):
+        # The first group is more than one line size long, so it is returned in fragments
+        self._use_capped_iterator_with_data(
+            self.CAPPED_GROUPERS["continueThrough"],
+            max_line_length=10,
+            max_extended_line_length=1000,
+            page_size=100,
+        )
+        lines = self._read_lines(40, time_advance=100)
+        self.assertEqual(
+            self.CAPPED_DATA.replace(b"\n", b""),
+            b"".join(line.replace(b"\n", b"") for line in lines),
+        )
+
+    def test_json_and_cri_groups_continue_after_a_cap(self):
+        grouper = {"start": r"^java\.", "continueThrough": r"^\s+at "}
+        # json messages carry their own line break and escape the tab
+        for log_config, record, tab, end in (
+            ({"parse_lines_as_json": True}, self._docker_record, "\\t", "\\n"),
+            ({"parse_format": "cri"}, self._cri_record, "\t", ""),
+        ):
+            self._use_capped_iterator(
+                grouper,
+                max_lines=2,
+                log_config=log_config,
+                page_size=2000,
+                max_extended_line_length=2000,
+            )
+            messages = [
+                "java.lang.RuntimeException: boom",
+                tab + "at com.foo.Bar",
+                tab + "at com.foo.Baz",
+                tab + "at com.foo.Qux",
+                "next",
+            ]
+            self.append_file(self.__path, *[record(m + end) for m in messages])
+            self.scan_for_new_bytes()
+
+            self.assertEqual(
+                [
+                    b"java.lang.RuntimeException: boom\n\tat com.foo.Bar",
+                    b"\tat com.foo.Baz\n\tat com.foo.Qux",
+                    b"next\n",
+                ],
+                self._read_lines(5, time_advance=100),
+                log_config,
+            )
 
     JAVA_TRACE_GROUPERS = JsonArray(
         JsonObject({"start": r"^java\.", "continueThrough": r"^\s+at "})
