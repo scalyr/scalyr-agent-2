@@ -97,15 +97,10 @@ except ImportError:
 
 
 ORJSON_NOT_AVAILABLE_MSG = """
-orjson library is not available. You can install it using pip.
+meteorjson library (used for the "orjson" json_library option) is not available.
+You can install it using pip (requires Python >= 3.10):
 
-Python 3.5:
-
-    pip install "orjson==2.0.11"
-
-Python >= 3.6:
-
-    pip install orjson
+    pip install "meteorjson>=3.12,<4"
 
 Original error: %s
 """.strip()
@@ -217,9 +212,9 @@ def get_json_implementation(lib_name):
 
     if lib_name == "orjson":
         # todo: throw a more friendly error message on import error with info on how to install it
-        # special case for 3.5
         try:
-            import orjson  # pylint: disable=import-error
+            # meteorjson is a drop-in fork of orjson
+            import meteorjson as orjson  # pylint: disable=import-error
         except ImportError as e:
             raise ImportError(ORJSON_NOT_AVAILABLE_MSG % (str(e)))
 

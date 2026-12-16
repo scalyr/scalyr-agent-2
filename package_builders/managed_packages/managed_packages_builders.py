@@ -60,7 +60,7 @@ The aio package provides the "embedded" Python interpreter that is specially bui
             directory, system's dynamic linker has to find the shared objects of the embedded OpenSSL earlier that
             anything else that may be presented in a system.
 
-The package also provides requirement libraries for the agent, for example Python 'requests' or 'orjson' libraries.
+The package also provides requirement libraries for the agent, for example Python 'requests' or 'meteorjson' libraries.
     Agent requirements are shipped in form of virtualenv (or just venv). The venv with agent's 'core' requirements is shipped with this packages.
     User can also install their own additional requirements by specifying them in the package's config file -
     /opt/scalyr-agent-2/etc/additional-requirements.txt.
@@ -154,7 +154,7 @@ EMBEDDED_OPENSSL_VERSION_NUMBER = 0x30000070
 
 PORTABLE_PYTEST_RUNNER_NAME = "portable_runner"
 
-# Version of Rust to use in order to build some of agent's requirements, e.g. orjson.
+# Version of Rust to use in order to build some of agent's requirements, e.g. meteorjson.
 RUST_VERSION = "1.64.0"
 
 EMBEDDED_PYTHON_PIP_VERSION = "23.0"
