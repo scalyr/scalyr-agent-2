@@ -110,8 +110,8 @@ from ctypes.util import find_library
 
 assert find_library("c") == "libc.so.6"
 
-print("Check orjson")
-import orjson
+print("Check meteorjson")
+import meteorjson as orjson
 
 data = orjson.dumps({"1": "2"})
 assert orjson.loads(data) == {"1": "2"}

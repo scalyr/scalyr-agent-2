@@ -37,7 +37,7 @@ from scalyr_agent.test_base import skipIf
 
 if six.PY3 and platform.system() != "Darwin":
     reload = importlib.reload
-    import orjson  # pylint: disable=import-error
+    import meteorjson as orjson  # pylint: disable=import-error
 
 JSON = 1
 ORJSON = 3
@@ -237,14 +237,14 @@ class TestDefaultJsonLibrary(ScalyrTestCase):
     def tearDown(self):
         super(TestDefaultJsonLibrary, self).tearDown()
 
-        for value in ["scalyr_agent.util", "orjson", "json"]:
+        for value in ["scalyr_agent.util", "meteorjson", "json"]:
             if value in sys.modules:
                 del sys.modules[value]
 
     @skipIf(six.PY2, "Skipping under Python 2")
     @skipIf(platform.system() == "Darwin", "Skipping under OSX")
     def test_correct_default_json_library_is_used_python3(self):
-        sys.modules["orjson"] = mock.Mock()
+        sys.modules["meteorjson"] = mock.Mock()
 
         import scalyr_agent.util
 
@@ -252,9 +252,9 @@ class TestDefaultJsonLibrary(ScalyrTestCase):
 
         self.assertEqual(scalyr_agent.util.get_json_lib(), "orjson")
 
-        sys.modules["orjson"] = None
+        sys.modules["meteorjson"] = None
 
-        sys.modules["orjson"] = None
+        sys.modules["meteorjson"] = None
         sys.modules["json"] = mock.Mock()
 
         import scalyr_agent.util
@@ -267,7 +267,7 @@ class TestDefaultJsonLibrary(ScalyrTestCase):
     @skipIf(platform.system() == "Darwin", "Skipping under OSX")
     def test_correct_default_json_library_is_used_python2(self):
         # NOTE: orjson is not available on Python 2 so we should not try and use it
-        sys.modules["orjson"] = mock.Mock()
+        sys.modules["meteorjson"] = mock.Mock()
 
         import scalyr_agent.util
 
