@@ -1974,6 +1974,7 @@ class TestLogFileIteratorEnhancedGrouping(ScalyrTestCase):
     def test_capped_groups_survive_a_rotation_in_the_middle_of_the_group(self):
         self._use_capped_iterator_with_data(self.CAPPED_GROUPERS["continueThrough"])
         groups = self._read_groups(1)
+        self.log_file.prepare_for_inactivity() # close file for windows
         os.rename(self.__path, self.__path + ".1")
         self.write_file(self.__path, b"a11\nb12\n")
         self.scan_for_new_bytes()
