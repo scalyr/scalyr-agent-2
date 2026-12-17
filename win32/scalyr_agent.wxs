@@ -21,6 +21,7 @@
                     </Directory>
                     <Directory Id='DEFAULTAPPCONFIG' Name='config'>
                         <Directory Id='CONFIGTEMPLATES' Name='templates' />
+                        <Directory Id='DEFAULTAPPPARSERSD' Name='parsers.d' />
                     </Directory>
                 </Directory>
             </Directory>
@@ -39,6 +40,13 @@
         <DirectoryRef Id='CONFIGTEMPLATES'>
             <Component Id='config_tmpl' Guid='571081B1-6926-45D0-A7EE-8D55E7531E16'>
                 <File Id='config.tmpl' Name='agent_config.tmpl' KeyPath='yes' Checksum='yes' Source='Scalyr\config\templates\agent_config.tmpl' />
+            </Component>
+        </DirectoryRef>
+
+        <!-- Parser definitions: one component per file in config/parsers.d -->
+        <DirectoryRef Id='DEFAULTAPPPARSERSD'>
+            <Component Id='parser_def_scalyr_agent_log' Guid='CAD28FEF-6605-4393-A17E-992DEF45E587'>
+                <File Id='parser_def_scalyr_agent_log' Name='scalyrAgentLog.json' KeyPath='yes' Checksum='yes' Source='Scalyr\config\parsers.d\scalyrAgentLog.json' />
             </Component>
         </DirectoryRef>
 
@@ -153,6 +161,7 @@
             <ComponentRef Id='ApplicationShortcut' />
             <ComponentRef Id='ca_certs.crt' />
             <ComponentRef Id='config_tmpl' />
+            <ComponentRef Id='parser_def_scalyr_agent_log' />
             <ComponentRef Id='log_dir' />
             <ComponentRef Id='data_dir' />
             <ComponentRef Id='config_d_dir' />

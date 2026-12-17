@@ -1,6 +1,15 @@
 Scalyr Agent 2 Changes By Release
 =================================
 
+## 2.2.24 "TBD" - TBD
+<!---
+Packaged by TBD <TBD@sentinelone.com> on Dec 9, 2026 16:00 -0800
+--->
+
+Changes:
+* Added the `use_enhanced_line_grouping` option (default `false`) for improved client-side line grouping
+* Added the `parser_definitions_directory` option to read `lineGroupers` from parser definition files.
+
 ## 2.2.23 "Ulysses" - Dec 4, 2026
 <!---
 Packaged by Tristan McCarty <tristan.mccarty@sentinelone.com> on Dec 4, 2026 16:00 -0800

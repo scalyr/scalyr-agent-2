@@ -49,6 +49,9 @@ from scalyr_agent.json_lib.objects import (
     SpaceAndCommaSeparatedArrayOfStrings,
 )
 from scalyr_agent.monitor_utils.blocking_rate_limiter import BlockingRateLimiter
+from scalyr_agent.line_matcher import LINE_GROUPER_CAPS
+from scalyr_agent.line_matcher import LINE_GROUPER_TYPES
+from scalyr_agent.parser_definitions import ParserDefinitions
 from scalyr_agent.config_util import BadConfiguration, get_config_from_env
 
 from scalyr_agent.__scalyr__ import get_install_root
@@ -127,6 +130,7 @@ class Configuration:
         self.__read_time = None
         # The exception, if any, that was raised when the state was read.  This will be a BadConfiguration exception.
         self.__last_error = None
+        self.__parser_definitions = None
         # The log configuration objects from the configuration file.  This does not include logs required by
         # the monitors.
         self.__log_configs = []
@@ -160,6 +164,7 @@ class Configuration:
 
     def parse(self):
         self.__read_time = time.time()
+        self.__parser_definitions = None
 
         try:
             try:
@@ -1517,6 +1522,11 @@ class Configuration:
         return self.__get_config().get_bool("use_api_addevents")
 
     @property
+    def use_enhanced_line_grouping(self):
+        """Returns the configuration value for 'use_enhanced_line_grouping'."""
+        return self.__get_config().get_bool("use_enhanced_line_grouping", False)
+
+    @property
     def syslog_processing_thread_count(self):
         """Returns the configuration value for 'scalyr_server'."""
         return self.__get_config().get_int(
@@ -1581,6 +1591,16 @@ class Configuration:
         # file is stored in.
         return self.__resolve_absolute_path(
             config_directory, self.__get_parent_directory(self.__file_path)
+        )
+
+    @property
+    def parser_definitions_directory(self):
+        """Returns the configuration value for 'parser_definitions_directory', resolved to full path if necessary."""
+        directory = self.__get_config().get_string("parser_definitions_directory")
+
+        # The directory's path is relative to the directory this configuration file is stored in.
+        return self.__resolve_absolute_path(
+            directory, self.__get_parent_directory(self.__file_path)
         )
 
     @property
@@ -3364,11 +3384,31 @@ class Configuration:
             env_aware=True,
         )
 
-        # DTIN-7160: controls whether to use /addEvents or /api/addEvents
+        # controls whether to use /addEvents or /api/addEvents
         self.__verify_or_set_optional_bool(
             config,
             "use_api_addevents",
             False,
+            description,
+            apply_defaults,
+            env_aware=True,
+        )
+
+        # enables enhanced line grouping for alternate apis
+        self.__verify_or_set_optional_bool(
+            config,
+            "use_enhanced_line_grouping",
+            False,
+            description,
+            apply_defaults,
+            env_aware=True,
+        )
+
+        # directory of parser definition files that supply lineGroupers
+        self.__verify_or_set_optional_string(
+            config,
+            "parser_definitions_directory",
+            "parsers.d",
             description,
             apply_defaults,
             env_aware=True,
@@ -3931,6 +3971,24 @@ class Configuration:
             logs_field="k8s_logs",
         )
 
+    def __set_line_groupers_from_parser_definition(self, log_entry):
+        """Sets `lineGroupers` from the definition file of the log's parser, unless the entry has its own.
+
+        @param log_entry: The JsonObject holding the configuration for a log.
+        """
+        if log_entry.get_json_array("lineGroupers", none_if_missing=True):
+            return
+        parser_name = scalyr_util.get_parser_from_config(log_entry, {}, None)
+        if parser_name is None:
+            return
+        if self.__parser_definitions is None:
+            self.__parser_definitions = ParserDefinitions(
+                self.parser_definitions_directory
+            )
+        groupers = self.__parser_definitions.get_line_groupers(parser_name)
+        if groupers is not None:
+            log_entry["lineGroupers"] = groupers
+
     def __verify_log_entry_and_set_defaults(
         self, log_entry, description=None, config_file_path=None, entry_index=None
     ):
@@ -4039,6 +4097,10 @@ class Configuration:
 
         self.__verify_or_set_optional_attributes(log_entry, "attributes", description)
 
+        enhanced_grouping = self.use_enhanced_line_grouping
+        if apply_defaults and enhanced_grouping:
+            self.__set_line_groupers_from_parser_definition(log_entry)
+
         self.__verify_or_set_optional_array(log_entry, "lineGroupers", description)
         i = 0
         for element in log_entry.get_json_array("lineGroupers"):
@@ -4050,9 +4112,19 @@ class Configuration:
             self.__verify_required_string(element, "start", element_description)
             self.__verify_contains_exactly_one_string_out_of(
                 element,
-                ["continueThrough", "continuePast", "haltBefore", "haltWith"],
+                list(LINE_GROUPER_TYPES),
                 description,
             )
+            if enhanced_grouping:
+                for cap in LINE_GROUPER_CAPS:
+                    self.__verify_or_set_optional_int(
+                        element,
+                        cap,
+                        None,
+                        element_description,
+                        apply_defaults=False,
+                        min_value=1,
+                    )
             i += 1
 
         self.__verify_or_set_optional_bool(

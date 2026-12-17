@@ -1,0 +1,10 @@
+// Groups a Python traceback in the agent's own log with the log line that precedes it. Only "lineGroupers" is read.
+{
+  lineGroupers: [
+    // A line beginning with "20" (the year), followed by lines not beginning with a digit, is a stack trace.
+    {
+      start: "^20",
+      continueThrough: "^[^0-9]"
+    }
+  ]
+}

@@ -15,6 +15,7 @@
 from __future__ import absolute_import
 from __future__ import unicode_literals
 
+import os
 import platform
 import re
 import sys
@@ -34,6 +35,7 @@ from urllib3.exceptions import (  # pylint: disable=import-error
     InsecureRequestWarning,
 )
 
+from scalyr_agent.json_lib import JsonObject
 from scalyr_agent import AgentLogger
 from scalyr_agent.builtin_monitors.kubernetes_monitor import (
     KubernetesMonitor,
@@ -1008,6 +1010,103 @@ class ContainerCheckerTest(TestConfigurationBase):
         self.assertTrue(pod_info_1.digest != pod_info_4.digest)
         self.assertTrue(pod_info_2.digest != pod_info_4.digest)
         self.assertTrue(pod_info_3.digest != pod_info_4.digest)
+
+
+class ContainerCheckerParserDefinitionTest(TestConfigurationBase):
+    """Parser definitions applied to the log config of a container with `use_enhanced_line_grouping`."""
+
+    def setUp(self):
+        super(ContainerCheckerParserDefinitionTest, self).setUp()
+        self.k8s_info = {
+            "pod_name": "test_pod",
+            "pod_namespace": "test_namespace",
+            "k8s_container_name": "xxx_test_container",
+        }
+
+    def _container_log_config(self, annotations=None, labels=None):
+        """Builds a container's log config, then parses it as the copying manager does."""
+        self._write_file_with_separator_conversion(
+            """ {
+            api_key: "hi there",
+            use_enhanced_line_grouping: true,
+          }
+        """
+        )
+        config = self._create_test_configuration_instance()
+        config.parse()
+        cc = ContainerChecker(
+            config={
+                "k8s_use_v2_attributes": True,
+                "k8s_label_include_globs": ["*"],
+                "k8s_label_exclude_globs": [],
+            },
+            global_config=config,
+            logger=mock.Mock(),
+            socket_file=None,
+            docker_api_version=None,
+            agent_pod=None,
+            host_hostname=None,
+            log_path=None,
+            include_all=True,
+            include_controller_info=True,
+            namespaces_to_include=[K8sNamespaceFilter.default_value()],
+            ignore_pod_sandboxes=False,
+        )
+        cc._ContainerChecker__k8s_config_builder = K8sConfigBuilder(
+            config.k8s_log_configs, mock.Mock(), True
+        )
+        cc.get_cluster_name = lambda *_: "the-cluster-name"
+        pod = mock.MagicMock(
+            name="pod",
+            namespace="ns",
+            node_name="asd",
+            uid="lkjsefr",
+            labels=labels or {},
+            controller=None,
+            annotations=annotations or {},
+            container_names=["one"],
+        )
+        result = cc._ContainerChecker__get_log_config_for_container(
+            "12345",
+            info={
+                "name": "myname",
+                "k8s_info": self.k8s_info,
+                "log_path": "/var/log/test.log",
+            },
+            k8s_cache=mock.Mock(
+                pod=lambda *a, **k: pod,
+                namespace=lambda *a, **k: mock.MagicMock(
+                    labels={}, annotations={}, uid="x"
+                ),
+            ),
+            base_attributes=cc._ContainerChecker__get_base_attributes(),
+        )
+        return config.parse_log_config(result[0])
+
+    def _write_parser_definition(self, name):
+        directory = os.path.join(self._config_dir, "parsers.d")
+        os.makedirs(directory)
+        with open(os.path.join(directory, name + ".json"), "w") as f:
+            f.write(
+                '{lineGroupers: [{start: "^java\\\\.", continueThrough: "^\\\\s+at "}]}'
+            )
+
+    def test_container_parser_from_annotation_or_label_resolves_the_definition(self):
+        self._write_parser_definition("myApp")
+        log_config = self._container_log_config(
+            # Annotations arrive here already parsed from the `log.config.scalyr.com/` keys
+            annotations={"attributes": JsonObject(parser="myApp")},
+        )
+        self.assertEqual("myApp", log_config["parser"])
+        self.assertEqual(["^java\\."], [g["start"] for g in log_config["lineGroupers"]])
+
+        log_config = self._container_log_config(labels={"parser": "myApp"})
+        self.assertEqual(1, len(log_config["lineGroupers"]))
+
+    def test_container_without_a_parser_is_unchanged(self):
+        self._write_parser_definition("myApp")
+        log_config = self._container_log_config()
+        self.assertEqual(0, len(log_config["lineGroupers"]))
 
 
 class KubernetesContainerMetricsTest(ScalyrTestCase):

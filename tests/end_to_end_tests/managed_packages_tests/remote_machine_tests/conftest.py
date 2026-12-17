@@ -168,7 +168,11 @@ def agent_package_name(use_aio_package):
 
 
 @pytest.fixture(scope="session")
-def stable_packages_version(request):
+def stable_packages_version(request, use_aio_package):
+    # AIO packages do not upgrade from the packages under stable.
+    if use_aio_package:
+        return None
+
     return get_packages_stable_version(
         version=request.config.option.stable_packages_version
     )

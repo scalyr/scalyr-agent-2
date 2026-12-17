@@ -3,7 +3,8 @@ from __future__ import unicode_literals
 
 import base64
 from dataclasses import dataclass, field
-from threading import Condition, Thread, Lock
+from contextlib import contextmanager
+from threading import Condition, Thread
 from typing import Dict, List
 
 from mock.mock import MagicMock, call
@@ -30,25 +31,53 @@ import mock
 
 class MockRunState:
     def __init__(self):
-        self.running_lock = Lock()
         self.next_loop_condition = Condition()
         self.running = True
+        self.loop_count = 0
+        self.pause_requested = False
+        self.is_paused = False
 
     def wait_for_next_loop_start(self):
         with self.next_loop_condition:
-            if not self.next_loop_condition.wait(timeout=60):
+            start = self.loop_count
+            if not self.next_loop_condition.wait_for(
+                lambda: self.loop_count > start, timeout=60
+            ):
                 raise Exception("Failed to acquire started lock")
+
+    @contextmanager
+    def paused(self):
+        """Waits on the loop state instead of a bare notification, so a notification sent before the wait begins
+        cannot be lost and deadlock the test.
+        """
+        with self.next_loop_condition:
+            self.pause_requested = True
+            if not self.next_loop_condition.wait_for(
+                lambda: self.is_paused, timeout=60
+            ):
+                raise Exception("Failed to pause the loop")
+        try:
+            yield
+        finally:
+            with self.next_loop_condition:
+                self.pause_requested = False
+                self.next_loop_condition.notify_all()
 
     def is_running(self):
         with self.next_loop_condition:
+            self.loop_count += 1
             self.next_loop_condition.notify_all()
-
-        with self.running_lock:
+            while self.pause_requested:
+                self.is_paused = True
+                self.next_loop_condition.notify_all()
+                self.next_loop_condition.wait()
+            self.is_paused = False
             return self.running
 
     def set_running(self, running):
-        with self.running_lock:
+        with self.next_loop_condition:
             self.running = running
+            self.next_loop_condition.notify_all()
 
     def sleep_but_awaken_if_stopped(self, timeout):
         pass
@@ -298,9 +327,7 @@ class ContainerCheckerMultiAccountTest(ContainerCheckerTest):
         self.log_watcher.add_log_config.reset_mock()
 
         # Wait for the loop to complete and pause it to change pod annotations.
-        with run_state.running_lock:
-            run_state.wait_for_next_loop_start()
-
+        with run_state.paused():
             k8s_namespace.annotations = process_annotations(
                 {"log.config.scalyr.com/teams.1.secret": "scalyr-api-key-team-3"}
             )
@@ -544,9 +571,7 @@ class ContainerCheckerMultiAccountTest(ContainerCheckerTest):
         self.log_watcher.add_log_config.reset_mock()
 
         # Wait for the loop to complete and pause it to change pod annotations.
-        with run_state.running_lock:
-            run_state.wait_for_next_loop_start()
-
+        with run_state.paused():
             k8s_pod_1_namespace_1.annotations = process_annotations(
                 {
                     "log.config.scalyr.com/workload-pod-1-container-1.teams.3.secret": "scalyr-api-key-team-10",

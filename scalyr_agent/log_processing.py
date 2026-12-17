@@ -35,6 +35,7 @@ __author__ = "czerwin@scalyr.com"
 
 import errno
 import fnmatch
+import functools
 
 import os
 import random
@@ -427,11 +428,29 @@ class LogFileIterator:
             config.enable_copy_truncate_log_rotation_support
         )
 
+        self.__enhanced_grouping = bool(
+            config.use_enhanced_line_grouping and log_config["lineGroupers"]
+        )
+        # dict of matchers to the line that hit a cap
+        self.__capped_matcher_indexes = {} if self.__enhanced_grouping else None
+        # when using line groupers on json and cri logs, extract the message inside the records
+        message_extractor = None
+        if self.__enhanced_grouping and self.__parse_format in ("json", "cri"):
+            extractor = (
+                self.__extract_json_message
+                if self.__parse_format == "json"
+                else self.__extract_cri_message
+            )
+            # caching the extractor as this section is ran multiple times per line
+            message_extractor = functools.lru_cache(maxsize=1)(extractor)
+
         # create the line matcher objects for matching single and multiple lines
         self.__line_matcher = LineMatcher.create_line_matchers(
             log_config,
             max(config.max_line_size, self.__max_extended_line_length),
             config.line_completion_wait_time,
+            enhanced_grouping=self.__enhanced_grouping,
+            message_extractor=message_extractor,
         )
 
         # Stat just used in testing to verify pages are being read correctly.
@@ -629,6 +648,12 @@ class LogFileIterator:
 
         # We zero center the mark position.
         position_delta = mark_position
+        if self.__enhanced_grouping and self.__capped_matcher_indexes:
+            self.__capped_matcher_indexes = dict(
+                (position - position_delta, matcher_index)
+                for position, matcher_index in self.__capped_matcher_indexes.items()
+                if position >= position_delta
+            )
         for pending_file in new_pending_files:
             pending_file.position_start -= position_delta
             pending_file.position_end -= position_delta
@@ -825,21 +850,31 @@ class LogFileIterator:
 
             next_line = self.__read_extended_line(current_time)
             while next_line:
-                try:
-                    log_line = CRILogLine.from_raw_line(next_line)
-                    cri_buffer = self.__cri_stream_buffers.append_log_line(
-                        log_line, current_time
-                    )
-                    if cri_buffer is not None:
-                        self.__sync_position_with_buffer()
-                        return cri_buffer.build_cri_result(
-                            self.__include_raw_timestamp_field
+                completed = []
+                # split if line grouping is enabled, else split_records returns the entire line as a single record
+                for record in self.__split_records(next_line):
+                    try:
+                        log_line = CRILogLine.from_raw_line(record)
+                        cri_buffer = self.__cri_stream_buffers.append_log_line(
+                            log_line, current_time
+                        )
+                        if cri_buffer is not None:
+                            completed.append(
+                                cri_buffer.build_cri_result(
+                                    self.__include_raw_timestamp_field
+                                )
+                            )
+
+                    except CRIParseError as e:
+                        log.error(
+                            "Error parsing line: {}, reason: {}".format(
+                                e.line, e.message
+                            )
                         )
 
-                except CRIParseError as e:
-                    log.error(
-                        "Error parsing line: {}, reason: {}".format(e.line, e.message)
-                    )
+                if completed:
+                    self.__sync_position_with_buffer()
+                    return self.__join_cri_results(completed)
 
                 next_line = self.__read_extended_line(current_time)
 
@@ -854,26 +889,12 @@ class LogFileIterator:
                 return result
 
             try:
-                # 2->TODO decode line to parse it.
-                # TODO: optimize
-                attrs = scalyr_util.json_decode(result.line.decode("utf-8", "replace"))
-
-                # NOTE: To speed things up we avoid iterating over the whole object but manipulate
-                # parsed object in place. That can be up to 10x faster, but it depends on the object
-                # size (aka number of keys - the more keys the object has the larger the difference)
-                line = attrs.pop(self.__json_log_key, None)
-                original_timestamp = attrs.pop(self.__json_timestamp_key, None)
-
-                if original_timestamp:
-                    timestamp = rfc3339_to_nanoseconds_since_epoch(original_timestamp)
-
-                    if (
-                        self.__include_raw_timestamp_field
-                        and "raw_timestamp" not in attrs
-                    ):
-                        attrs["raw_timestamp"] = original_timestamp
-                else:
-                    timestamp = None
+                records = self.__split_records(result.line)
+                line, timestamp, attrs = self.__parse_json_record(records[0])
+                if line is not None and len(records) > 1:
+                    line += "".join(
+                        self.__grouped_json_message(record) for record in records[1:]
+                    )
 
                 # if we didn't find a valid line key/value pair
                 # throw a warning and treat it as a normal line
@@ -929,14 +950,13 @@ class LogFileIterator:
                         next_line = next_attrs.pop(self.__json_log_key, None)
                         if next_line is None:
                             log.warning(
-                                "Key '%s' doesn't exist in json object for log %s. Appending full line. Please check the log's 'json_message_field' configuration"
+                                "Key '%s' doesn't exist in json object for log %s. Not appending the line. Please check the log's 'json_message_field' configuration"
                                 % (self.__json_log_key, self.__path),
                                 limit_once_per_x_secs=300,
                                 limit_key=(
                                     "json-message-field-missing-%s" % self.__path
                                 ),
                             )
-                            result.line += next_line.encode("utf-8")
                             # We break out of the merging loop here since the final result will be incorrect at this point anyway
                             break
                         result.line += next_line.encode("utf-8")
@@ -948,6 +968,8 @@ class LogFileIterator:
                         limit_once_per_x_secs=300,
                         limit_key=("partial-json-%s" % self.__path),
                     )
+                if len(records) > 1 and line is not None:
+                    result.line = self.__trim_group_line_breaks(result.line)
 
             except Exception as e:
                 # something went wrong. Return the full line and log a message
@@ -961,6 +983,8 @@ class LogFileIterator:
             result = LogLine(line=next_line)
             if len(result.line) == 0:
                 return result
+            if self.__enhanced_grouping:
+                result.line = self.__trim_group_line_breaks(result.line)
 
         raw_line_length = self.__buffer.tell() - original_buffer_position
 
@@ -1020,9 +1044,97 @@ class LogFileIterator:
         self.__buffer.seek(original_buffer_position)
         self.__sync_position_with_buffer()
 
+    def __parse_json_record(self, raw_record):
+        """Returns the message (None if missing), timestamp and remaining attributes of a json record."""
+        # 2->TODO decode line to parse it.
+        # TODO: optimize
+        attrs = scalyr_util.json_decode(raw_record.decode("utf-8", "replace"))
+
+        # NOTE: To speed things up we avoid iterating over the whole object but manipulate
+        # parsed object in place. That can be up to 10x faster, but it depends on the object
+        # size (aka number of keys - the more keys the object has the larger the difference)
+        line = attrs.pop(self.__json_log_key, None)
+        original_timestamp = attrs.pop(self.__json_timestamp_key, None)
+
+        if original_timestamp:
+            timestamp = rfc3339_to_nanoseconds_since_epoch(original_timestamp)
+
+            if self.__include_raw_timestamp_field and "raw_timestamp" not in attrs:
+                attrs["raw_timestamp"] = original_timestamp
+        else:
+            timestamp = None
+        return line, timestamp, attrs
+
+    def __json_record_message(self, raw_record):
+        """Returns the message of a json record, or None if it cannot be read."""
+        try:
+            message = scalyr_util.json_decode(
+                raw_record.decode("utf-8", "replace")
+            ).get(self.__json_log_key)
+        except Exception:
+            return None
+        return message if isinstance(message, six.string_types) else None
+
+    def __extract_json_message(self, raw_record):
+        """Returns the message of a json record as bytes, or None."""
+        message = self.__json_record_message(raw_record)
+        return None if message is None else message.encode("utf-8")
+
+    @staticmethod
+    def __extract_cri_message(raw_record):
+        """Returns the message of a CRI record as bytes, ending in a newline, or None."""
+        try:
+            message = CRILogLine.from_raw_line(raw_record).message
+        except Exception:
+            return None
+        return (message.rstrip("\r\n") + "\n").encode("utf-8")
+
+    def __split_records(self, blob):
+        """Splits grouped records into newline terminated records.  Without grouping it is one record."""
+        if not self.__enhanced_grouping:
+            return [blob]
+        parts = blob.split(b"\n")
+        records = [part + b"\n" for part in parts[:-1]]
+        if parts[-1]:
+            records.append(parts[-1])
+        return records
+
+    def __grouped_json_message(self, raw_record):
+        """Returns the message of a later record in a group, or the raw record if it has none."""
+        message = self.__json_record_message(raw_record)
+        if message is not None:
+            return message
+        log.warning(
+            "Could not read the '%s' field of a record in a multi-line group in log '%s'.  Using the "
+            "raw record." % (self.__json_log_key, self.__path),
+            limit_once_per_x_secs=300,
+            limit_key=("json-group-record-%s" % self.__path),
+        )
+        return raw_record.decode("utf-8", "replace")
+
+    @staticmethod
+    def __trim_group_line_breaks(line):
+        """Trims the trailing line breaks of a multi-line group.  Other lines are returned unchanged."""
+        trimmed = line.rstrip(b"\r\n")
+        return trimmed if b"\n" in trimmed else line
+
+    @staticmethod
+    def __join_cri_results(results):
+        """Joins the results of one group, taking the timestamp and attributes from the first."""
+        if len(results) == 1:
+            return results[0]
+        joined = LogLine(
+            LogFileIterator.__trim_group_line_breaks(
+                b"".join(result.line for result in results)
+            )
+        )
+        joined.timestamp = results[0].timestamp
+        joined.attrs = results[0].attrs
+        return joined
+
     def __read_extended_line(self, current_time):
         # read a complete line from our line_matcher
-        next_line = self.__line_matcher.readline(self.__buffer, current_time)
+        next_line = self.__match_line(current_time)
 
         # Check to see if we allow for extended lines, and if so, then read more pages so that
         # we can parse an entire extended line.
@@ -1038,9 +1150,34 @@ class LogFileIterator:
                     self.__page_size, check_for_new_lines=True
                 ):
                     break
-            next_line = self.__line_matcher.readline(self.__buffer, current_time)
+            next_line = self.__match_line(current_time)
 
         return next_line
+
+    def __match_line(self, current_time):
+        """Reads a line from the line matcher.  With enhanced grouping, passes the matcher that cap-split the group
+        before this position and records the matcher that splits a group in this read."""
+        if not self.__enhanced_grouping:
+            # default to legacy readline behavior
+            return self.__line_matcher.readline(self.__buffer, current_time)
+
+        # read the next line, passing the matcher hit the cap for the group before it, if any, to start the line
+        line = self.__line_matcher.readline(
+            self.__buffer,
+            current_time,
+            forced_start_matcher_index=self.__capped_matcher_indexes.get(
+                self.__determine_mark_position(self.__buffer.tell())
+            )
+            if self.__capped_matcher_indexes
+            else None,
+        )
+
+        # if this read ended at a cap, record where the next group starts and the matcher that must start it
+        if line and self.__line_matcher.capped_matcher_index is not None:
+            self.__capped_matcher_indexes[
+                self.__determine_mark_position(self.__buffer.tell())
+            ] = self.__line_matcher.capped_matcher_index
+        return line
 
     def __read_next_fragment_from_extended_line_buffer(self):
         """Return the next fragment from the extended line buffer for the current position.
@@ -1095,6 +1232,8 @@ class LogFileIterator:
         self.__position += skipping
         # Force us to re-read the memory buffer.
         self.__reset_buffer()
+        if self.__enhanced_grouping and self.__capped_matcher_indexes:
+            self.__capped_matcher_indexes.clear()
 
         return skipping
 
