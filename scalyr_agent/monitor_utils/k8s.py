@@ -26,6 +26,7 @@ import scalyr_agent.scalyr_logging as scalyr_logging
 import scalyr_agent.util as util
 from scalyr_agent.compat import os_environ_unicode
 from scalyr_agent.configuration import Configuration
+from scalyr_agent.ssl_util import RelaxedX509HTTPAdapter
 from urllib3.exceptions import (  # pylint: disable=import-error
     InsecureRequestWarning as InsecureRequestWarningAlias,
 )
@@ -1912,6 +1913,7 @@ class KubernetesApi:
         kwargs = {
             "k8s_api_url": k8s_api_url,
             "query_timeout": query_timeout,
+            "verify_x509_strict": global_config.k8s_verify_x509_strict,
         }
 
         if not verify_api_queries:
@@ -1955,6 +1957,7 @@ class KubernetesApi:
         token_file="/var/run/secrets/kubernetes.io/serviceaccount/token",
         namespace_file="/var/run/secrets/kubernetes.io/serviceaccount/namespace",
         token_re_read_interval=300,
+        verify_x509_strict=True,
     ):
         """Init the kubernetes object"""
         self.log_api_responses = log_api_responses
@@ -1972,6 +1975,7 @@ class KubernetesApi:
         self._session = None
 
         self._ca_file = ca_file
+        self._verify_x509_strict = verify_x509_strict
         self._token_file = token_file
         self._token_re_read_interval = int(token_re_read_interval)
 
@@ -2007,11 +2011,12 @@ class KubernetesApi:
         self._rate_limiter = rate_limiter
 
         global_log.info(
-            "Kubernetes API host = %s, url = %s, ca_file = %s, verify_https = %s",
+            "Kubernetes API host = %s, url = %s, ca_file = %s, verify_https = %s, verify_x509_strict = %s",
             self._http_host,
             k8s_api_url,
             ca_file,
             bool(self._verify_connection()),
+            self._verify_x509_strict,
         )
 
     @property
@@ -2091,6 +2096,8 @@ class KubernetesApi:
         """Create the session if it doesn't exist, otherwise do nothing"""
         if not self._session:
             self._session = requests.Session()
+            if not self._verify_x509_strict and self._verify_connection():
+                self._session.mount("https://", RelaxedX509HTTPAdapter())
 
         self._add_auth_header()
 
@@ -2649,6 +2656,7 @@ class KubeletApi:
         verify_https=True,
         kubelet_url_template=Template("https://${host_ip}:10250"),
         ca_file="/run/secrets/kubernetes.io/serviceaccount/ca.crt",
+        verify_x509_strict=True,
     ):
         """
         @param k8s - a KubernetesApi object
@@ -2656,6 +2664,7 @@ class KubeletApi:
         # TODO: Verify we don't have a cyclic dependency
         self._k8s = k8s
         self._ca_file = ca_file
+        self._verify_x509_strict = verify_x509_strict
         self._host_ip = host_ip
         self._verify_https = verify_https
         if self._host_ip is None:
@@ -2676,6 +2685,8 @@ class KubeletApi:
             "Accept": "application/json",
         }
         self._session.headers.update(headers)
+        if not self._verify_x509_strict and self._verify_connection():
+            self._session.mount("https://", RelaxedX509HTTPAdapter())
 
         self._kubelet_url = self._build_kubelet_url(
             kubelet_url_template, host_ip, node_name
@@ -2688,11 +2699,12 @@ class KubeletApi:
         # TODO: Allow monitor to pass it's own logger instance to it to make cross tracking logs
         # easier
         global_log.info(
-            "KubeletApi host ip = %s, verify_https = %s, ca_file = %s, node_name = %s, kubelet_url = %s, fallback_kubelet_url = %s"
+            "KubeletApi host ip = %s, verify_https = %s, ca_file = %s, verify_x509_strict = %s, node_name = %s, kubelet_url = %s, fallback_kubelet_url = %s"
             % (
                 self._host_ip,
                 self._verify_https,
                 self._ca_file,
+                self._verify_x509_strict,
                 node_name,
                 self._kubelet_url,
                 self._fallback_kubelet_url,

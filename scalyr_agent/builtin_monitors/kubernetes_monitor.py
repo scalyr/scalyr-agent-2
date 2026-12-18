@@ -2184,6 +2184,7 @@ class CRIEnumerator(ContainerEnumerator):
             kubelet_url_template=Template(kubelet_api_url_template),
             verify_https=global_config.k8s_verify_kubelet_queries,
             ca_file=global_config.k8s_kubelet_ca_cert,
+            verify_x509_strict=global_config.k8s_verify_x509_strict,
         )
 
         self._query_filesystem = query_filesystem
@@ -4935,6 +4936,7 @@ cluster.
             "SCALYR_K8S_KUBELET_API_URL_TEMPLATE",
             "SCALYR_K8S_VERIFY_KUBELET_QUERIES",
             "SCALYR_K8S_KUBELET_CA_CERT",
+            "SCALYR_K8S_VERIFY_X509_STRICT",
             "SCALYR_REPORT_K8S_METRICS",
             "SCALYR_REPORT_CONTAINER_METRICS",
             "SCALYR_K8S_EVENTS_DISABLE",
@@ -4992,6 +4994,7 @@ cluster.
                     ),
                     ca_file=self._global_config.k8s_kubelet_ca_cert,
                     verify_https=self._global_config.k8s_verify_kubelet_queries,
+                    verify_x509_strict=self._global_config.k8s_verify_x509_strict,
                 )
         except Exception as e:
             self._logger.error(
