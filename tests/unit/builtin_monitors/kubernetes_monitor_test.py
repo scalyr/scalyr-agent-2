@@ -15,6 +15,8 @@
 from __future__ import absolute_import
 from __future__ import unicode_literals
 
+import json
+import os
 import platform
 import re
 import sys
@@ -60,6 +62,7 @@ from tests.unit.configuration_test import TestConfigurationBase
 from tests.unit.copying_manager_tests.copying_manager_test import FakeMonitor
 from tests.unit.monitor_utils.k8s_test import FakeCache
 from tests.unit.monitor_utils.k8s_test import KubernetesApi
+from tests.unit.helpers.tls_server import CA_FILE, spy_on_relaxed_adapter, start_tls_server
 
 
 class StringMatcher:
@@ -872,6 +875,39 @@ class TestKubeletApi(BaseScalyrLogCaptureTestCase):
         result = _ignore_old_dead_container(container, created_before)
         self.assertFalse(result)
 
+    def _create_tls_kubelet_api(self, **kwargs):
+        """Returns a KubeletApi for a local TLS server, and the server."""
+        server = start_tls_server(self)
+        api = KubeletApi(
+            FakeKubernetesApi(),
+            host_ip="127.0.0.1",
+            node_name="FakeNode",
+            kubelet_url_template=Template(server.url),
+            **kwargs
+        )
+        return api, server
+
+    def test_query_stats_with_relaxed_x509_checks(self):
+        api, server = self._create_tls_kubelet_api(
+            ca_file=CA_FILE, verify_x509_strict=False
+        )
+        with spy_on_relaxed_adapter() as send:
+            self.assertEqual(api.query_stats(), {})
+        self.assertEqual(send.call_count, 1)
+        self.assertEqual(send.call_args[1]["verify"], CA_FILE)
+        self.assertEqual([r.path for r in server.requests], ["/stats/summary"])
+
+    # Mocked so the globally rate limited "unverified request" warning is left for the other tests.
+    @mock.patch("scalyr_agent.monitor_utils.k8s.global_log")
+    def test_query_stats_unverified_ignores_relaxed_x509_checks(self, _mock_global_log):
+        api, server = self._create_tls_kubelet_api(
+            ca_file=CA_FILE, verify_https=False, verify_x509_strict=False
+        )
+        with spy_on_relaxed_adapter() as send:
+            self.assertEqual(api.query_stats(), {})
+        self.assertEqual(send.call_count, 0)
+        self.assertEqual([r.path for r in server.requests], ["/stats/summary"])
+
 
 class ContainerCheckerTest(TestConfigurationBase):
     def setUp(self):
@@ -1597,3 +1633,44 @@ class TestKubernetesKubeletApiAuthTokenCaching(TestConfigurationBase, ScalyrTest
     def _write_mock_token(self, file_path, token):
         with open(file_path, "w") as fp:
             fp.write(token)
+
+class TestKubernetesApiCreateInstance(TestConfigurationBase, ScalyrTestCase):
+    def _create_k8s_api(self, **options):
+        """Returns a KubernetesApi for a local TLS server, and the server."""
+        fd, token_file = tempfile.mkstemp()
+        with os.fdopen(fd, "w") as fp:
+            fp.write("token")
+        self.addCleanup(os.remove, token_file)
+
+        server = start_tls_server(self, body=b'{"gitVersion": "v1.30"}')
+        config = {
+            "api_key": "hi there",
+            "k8s_api_url": server.url,
+            "k8s_service_account_token": token_file,
+            "k8s_service_account_cert": CA_FILE,
+        }
+        config.update(options)
+        with open(self._config_file, "w") as fp:
+            fp.write(json.dumps(config))
+
+        global_config = self._create_test_configuration_instance()
+        global_config.parse()
+        return KubernetesApi.create_instance(global_config=global_config), server
+
+    def test_query_api_with_relaxed_x509_checks(self):
+        k8s, server = self._create_k8s_api(k8s_verify_x509_strict=False)
+        with spy_on_relaxed_adapter() as send:
+            self.assertEqual(k8s.query_api("/version")["gitVersion"], "v1.30")
+        self.assertEqual(send.call_count, 1)
+        self.assertEqual(send.call_args[1]["verify"], CA_FILE)
+        self.assertEqual([r.path for r in server.requests], ["/version?pretty=0"])
+        self.assertEqual(server.requests[0].headers["Authorization"], "Bearer token")
+
+    def test_query_api_unverified_ignores_relaxed_x509_checks(self):
+        k8s, server = self._create_k8s_api(
+            k8s_verify_x509_strict=False, k8s_verify_api_queries=False
+        )
+        with spy_on_relaxed_adapter() as send:
+            self.assertEqual(k8s.query_api("/version")["gitVersion"], "v1.30")
+        self.assertEqual(send.call_count, 0)
+        self.assertEqual([r.path for r in server.requests], ["/version?pretty=0"])

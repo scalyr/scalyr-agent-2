@@ -1028,6 +1028,10 @@ class Configuration:
         return self.__get_config().get_bool("k8s_verify_api_queries")
 
     @property
+    def k8s_verify_x509_strict(self):
+        return self.__get_config().get_bool("k8s_verify_x509_strict")
+
+    @property
     def k8s_verify_kubelet_queries(self):
         return self.__get_config().get_bool("k8s_verify_kubelet_queries")
 
@@ -2916,6 +2920,14 @@ class Configuration:
         self.__verify_or_set_optional_bool(
             config,
             "k8s_verify_api_queries",
+            True,
+            description,
+            apply_defaults,
+            env_aware=True,
+        )
+        self.__verify_or_set_optional_bool(
+            config,
+            "k8s_verify_x509_strict",
             True,
             description,
             apply_defaults,

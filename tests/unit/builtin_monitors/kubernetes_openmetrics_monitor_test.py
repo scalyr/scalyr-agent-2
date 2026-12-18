@@ -328,6 +328,7 @@ class KubernetesOpenMetricsMonitorTestCase(ScalyrTestCase):
             "timeout": 10,
             "url": "https://192.168.100.0:8080/metrics",
             "verify_https": False,
+            "verify_x509_strict": True,
         }
         self.assertEqual(dict(monitor_config), dict(expected_monitor_config))
         self.assertEqual(
@@ -385,6 +386,7 @@ class KubernetesOpenMetricsMonitorTestCase(ScalyrTestCase):
             "timeout": 10,
             "url": "https://192.168.100.0:8080/metrics",
             "verify_https": False,
+            "verify_x509_strict": True,
         }
         self.assertEqual(dict(monitor_config), dict(expected_monitor_config))
         self.assertEqual(
@@ -454,6 +456,7 @@ class KubernetesOpenMetricsMonitorTestCase(ScalyrTestCase):
             "timeout": 10,
             "url": "https://192.168.100.0:8080/metrics",
             "verify_https": False,
+            "verify_x509_strict": True,
         }
         self.assertEqual(dict(monitor_config), dict(expected_monitor_config))
         self.assertEqual(
@@ -519,6 +522,7 @@ class KubernetesOpenMetricsMonitorTestCase(ScalyrTestCase):
             "timeout": 10,
             "url": "https://192.168.100.0:8080/metrics",
             "verify_https": False,
+            "verify_x509_strict": True,
         }
         self.assertEqual(dict(monitor_config), dict(expected_monitor_config))
         self.assertEqual(
@@ -595,6 +599,7 @@ class KubernetesOpenMetricsMonitorTestCase(ScalyrTestCase):
             "timeout": 10,
             "url": "https://192.168.100.0:8080/metrics",
             "verify_https": False,
+            "verify_x509_strict": True,
         }
         self.assertEqual(dict(monitor_config), dict(expected_monitor_config))
         self.assertEqual(

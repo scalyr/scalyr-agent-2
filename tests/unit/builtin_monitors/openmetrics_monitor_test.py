@@ -26,6 +26,7 @@ from scalyr_agent.json_lib import JsonObject
 from scalyr_agent.scalyr_monitor import BadMonitorConfiguration
 from scalyr_agent.builtin_monitors.openmetrics_monitor import OpenMetricsMonitor
 from scalyr_agent.test_base import ScalyrTestCase
+from tests.unit.helpers.tls_server import CA_FILE, spy_on_relaxed_adapter, start_tls_server
 
 __all__ = ["OpenMetricsMonitorTestCase"]
 
@@ -746,3 +747,50 @@ class OpenMetricsMonitorTestCase(ScalyrTestCase):
         }
         mock_logger = mock.Mock()
         OpenMetricsMonitor(monitor_config=monitor_config, logger=mock_logger)
+
+    def _gather_sample_from_tls_server(self, **config):
+        """Scrapes a local TLS server and returns the monitor's logger and the server."""
+        server = start_tls_server(
+            self,
+            body=MOCK_DATA_1.encode(),
+            content_type=MOCK_RESPONSE_HEADERS_TEXT["Content-Type"],
+        )
+        monitor_config = {
+            "module": "scalyr_agent.builtin_monitors.openmetrics_monitor",
+            "url": server.url + "/metrics",
+        }
+        monitor_config.update(config)
+        mock_logger = mock.Mock()
+        monitor = OpenMetricsMonitor(monitor_config=monitor_config, logger=mock_logger)
+        monitor.gather_sample()
+        return mock_logger, server
+
+    def test_gather_sample_with_relaxed_x509_checks(self):
+        with spy_on_relaxed_adapter() as send:
+            mock_logger, server = self._gather_sample_from_tls_server(
+                ca_file=CA_FILE, verify_x509_strict=False
+            )
+        self.assertEqual(send.call_count, 1)
+        self.assertEqual(send.call_args[1]["verify"], CA_FILE)
+        self.assertEqual([r.path for r in server.requests], ["/metrics"])
+        self.assertEqual(mock_logger.warn.call_count, 0)
+        self.assertEqual(mock_logger.emit_value.call_count, 5)
+
+    def test_gather_sample_unverified_ignores_relaxed_x509_checks(self):
+        with spy_on_relaxed_adapter() as send:
+            mock_logger, server = self._gather_sample_from_tls_server(
+                verify_x509_strict=False, verify_https=False
+            )
+        self.assertEqual(send.call_count, 0)
+        self.assertEqual([r.path for r in server.requests], ["/metrics"])
+        self.assertEqual(mock_logger.emit_value.call_count, 5)
+
+    def test_gather_sample_ca_file_is_verified_even_if_verify_https_is_false(self):
+        with spy_on_relaxed_adapter() as send:
+            mock_logger, server = self._gather_sample_from_tls_server(
+                ca_file=CA_FILE, verify_https=False, verify_x509_strict=False
+            )
+        self.assertEqual(send.call_count, 1)
+        self.assertEqual(send.call_args[1]["verify"], CA_FILE)
+        self.assertEqual([r.path for r in server.requests], ["/metrics"])
+        self.assertEqual(mock_logger.emit_value.call_count, 5)

@@ -113,6 +113,7 @@ from scalyr_agent.scalyr_monitor import BadMonitorConfiguration
 from scalyr_agent.json_lib.objects import ArrayOfStrings
 from scalyr_agent.json_lib import JsonObject
 from scalyr_agent.json_lib import JsonArray
+from scalyr_agent.ssl_util import RelaxedX509HTTPAdapter
 
 __monitor__ = __name__
 
@@ -160,6 +161,15 @@ define_config_option(
     __monitor__,
     "verify_https",
     "Set to False to disable verification of the server certificate and hostname for https requests.",
+    convert_to=bool,
+    default=True,
+)
+
+define_config_option(
+    __monitor__,
+    "verify_x509_strict",
+    "Set to False to skip Python's strict X.509 checks (`VERIFY_X509_STRICT`, on by default in Python 3.13+) when "
+    "verifying the server certificate. The certificate chain and hostname are still verified. ",
     convert_to=bool,
     default=True,
 )
@@ -231,6 +241,7 @@ class OpenMetricsMonitor(ScalyrMonitor):
         )
         self.__timeout = self._config.get("timeout", 10)
         self.__verify_https = self._config.get("verify_https", True)
+        self.__verify_x509_strict = self._config.get("verify_x509_strict", True)
         self.__headers = self._config.get(
             "headers",
             {},
@@ -292,6 +303,9 @@ class OpenMetricsMonitor(ScalyrMonitor):
 
         self.__session = requests.Session()
         self.__session.headers.update(base_request_headers)
+        # As in `_get_request_kwargs`, ca_file is verified against even if verify_https is false.
+        if not self.__verify_x509_strict and (self.__verify_https or self.__ca_file):
+            self.__session.mount("https://", RelaxedX509HTTPAdapter())
 
     def gather_sample(self):
         # type: () -> None

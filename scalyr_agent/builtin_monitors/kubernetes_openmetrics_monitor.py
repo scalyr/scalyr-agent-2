@@ -610,6 +610,7 @@ class KubernetesOpenMetricsMonitor(ScalyrMonitor):
                 kubelet_url_template=Template(self.__k8s_kubelet_api_url_template),
                 verify_https=self._global_config.k8s_verify_kubelet_queries,
                 ca_file=self._global_config.k8s_kubelet_ca_cert,
+                verify_x509_strict=self._global_config.k8s_verify_x509_strict,
             )
 
         return self._kubelet
@@ -746,6 +747,7 @@ class KubernetesOpenMetricsMonitor(ScalyrMonitor):
         calculate_rate_metric_names: List[str] = None,
         include_node_name: bool = False,
         include_cluster_name: bool = False,
+        verify_x509_strict: bool = True,
     ) -> Tuple[dict, dict]:
         """
         Return monitor config dictionary and log config dictionary for the provided arguments.
@@ -793,6 +795,7 @@ class KubernetesOpenMetricsMonitor(ScalyrMonitor):
             "id": monitor_id,
             "url": url,
             "verify_https": verify_https,
+            "verify_x509_strict": verify_x509_strict,
             "ca_file": ca_file,
             "headers": JsonObject(headers or {}),
             # This gets changed dynamically per monitor via log config path
@@ -857,6 +860,7 @@ class KubernetesOpenMetricsMonitor(ScalyrMonitor):
 
         ca_file = self._global_config.k8s_kubelet_ca_cert
         verify_https = self._global_config.k8s_verify_kubelet_queries
+        verify_x509_strict = self._global_config.k8s_verify_x509_strict
         headers = {
             "Authorization": "Bearer %s" % self.k8s.token,
         }
@@ -871,6 +875,7 @@ class KubernetesOpenMetricsMonitor(ScalyrMonitor):
                 url=scrape_url,
                 verify_https=verify_https,
                 ca_file=ca_file,
+                verify_x509_strict=verify_x509_strict,
                 headers=headers,
                 sample_interval=self.__kubernetes_api_metrics_scrape_interval,
                 log_filename=f"openmetrics_monitor-{node_name}-kubernetes-api-metrics.log",
@@ -924,6 +929,7 @@ class KubernetesOpenMetricsMonitor(ScalyrMonitor):
                 url=scrape_url,
                 verify_https=verify_https,
                 ca_file=ca_file,
+                verify_x509_strict=verify_x509_strict,
                 headers=headers,
                 sample_interval=self.__kubernetes_api_cadvisor_metrics_scrape_interval,
                 log_filename=f"openmetrics_monitor-{node_name}-kubernetes-api-cadvisor-metrics.log",
